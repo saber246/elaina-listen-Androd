@@ -4,6 +4,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +15,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
@@ -46,83 +49,110 @@ internal fun ArticlePage(
     currentParagraph: Pair<Int, Int>? = null,
     currentSentence: IntRange? = null,
     onOpenSource: ((String) -> Unit)? = null,
+    onDownload: (() -> Unit)? = null,
+    showStart: Boolean = true,
     onRead: ((chapter: Int, paragraph: Int) -> Unit)? = null,
 ) {
-    val readLabel = stringResource(R.string.article_read_paragraph)
+    val menuLabel = stringResource(R.string.article_paragraph_menu)
     fun hasHeading(title: String) = title != article.title || article.chapters.size > 1
     val chapterStarts = remember(article) {
-        article.chapters.runningFold(0) { first, chapter ->
+        article.chapters.runningFold(1) { first, chapter ->
             first + chapter.paragraphs.size + if (hasHeading(chapter.title)) 1 else 0
         }
     }
     val target = currentParagraph?.let { (chapter, paragraph) ->
-        chapterStarts[chapter] + paragraph + if (hasHeading(article.chapters[chapter].title)) 1 else 0
+        article.chapters.getOrNull(chapter)?.let {
+            chapterStarts[chapter] + paragraph + if (hasHeading(it.title)) 1 else 0
+        }
     }
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = target ?: 0)
+    val initial = if (currentParagraph == (0 to 0)) 0 else target ?: 0
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = initial)
     LaunchedEffect(target, article) {
-        if (target != null && list.layoutInfo.visibleItemsInfo.none { it.index == target }) {
+        if (target != null && !(currentParagraph == (0 to 0) && list.firstVisibleItemIndex == 0) &&
+            list.layoutInfo.visibleItemsInfo.none { it.index == target }) {
             list.scrollToItem(target)
         }
     }
-    Column(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(article.title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (article.incomplete) {
-                Text(stringResource(R.string.pixiv_partial), color = MaterialTheme.colorScheme.error)
-            } else if (article.pixivFull) {
-                val total = remember(article) { article.characterCount }
-                Text(stringResource(R.string.pixiv_full_count, total), color = MaterialTheme.colorScheme.primary)
-            }
-            article.pixivSeries?.title?.takeIf(String::isNotBlank)?.let {
-                Text(stringResource(R.string.pixiv_series_title, it), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (onRead != null) {
-                Button(onClick = { onRead(0, 0) }) { Text(stringResource(R.string.article_start)) }
-                Text(
-                    stringResource(R.string.article_long_press),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            val source = if (onOpenSource != null && article.sourceUrl != null) LibraryAction(
-                R.string.read_source_site, R.string.read_source_site, R.drawable.ic_browser, { onOpenSource(article.sourceUrl) },
-            ) else null
-            val available = listOfNotNull(actions.queue, actions.seriesQueue, source, actions.save, actions.seriesSave)
-            if (available.isNotEmpty()) {
-                OutlinedCard(Modifier.fillMaxWidth().testTag("article-actions")) {
-                    FlowRow(Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        available.forEach { action -> LibraryActionButton(action, primary = action == actions.queue) }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().testTag("article-body"),
+        state = list,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "article-header") {
+            Column(
+                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(article.title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (article.incomplete) {
+                    Text(stringResource(R.string.pixiv_partial), color = MaterialTheme.colorScheme.error)
+                } else if (article.pixivFull) {
+                    val total = remember(article) { article.characterCount }
+                    Text(stringResource(R.string.pixiv_full_count, total), color = MaterialTheme.colorScheme.primary)
+                }
+                article.pixivSeries?.title?.takeIf(String::isNotBlank)?.let {
+                    Text(stringResource(R.string.pixiv_series_title, it), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (onRead != null) {
+                    if (showStart) Button(onClick = { onRead(0, 0) }) { Text(stringResource(R.string.article_start)) }
+                    Text(
+                        stringResource(R.string.article_long_press),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                val source = if (onOpenSource != null && article.sourceUrl != null) LibraryAction(
+                    R.string.read_source_site, R.string.read_source_site, R.drawable.ic_browser, { onOpenSource(article.sourceUrl) },
+                ) else null
+                val download = onDownload?.let {
+                    LibraryAction(R.string.article_download, R.string.article_download, R.drawable.ic_download, it)
+                }
+                val available = listOfNotNull(actions.queue, actions.seriesQueue, source, download, actions.save, actions.seriesSave)
+                if (available.isNotEmpty()) {
+                    OutlinedCard(Modifier.fillMaxWidth().testTag("article-actions")) {
+                        FlowRow(
+                            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            available.forEach { action -> LibraryActionButton(action, primary = action == actions.queue) }
+                        }
                     }
                 }
             }
         }
-        LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth().testTag("article-body"),
-            state = list,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            article.chapters.forEachIndexed { chapterIndex, chapter ->
-                if (hasHeading(chapter.title)) {
-                    item(key = "chapter-$chapterIndex") {
-                        Text(chapter.title, style = MaterialTheme.typography.titleLarge)
-                    }
+        article.chapters.forEachIndexed { chapterIndex, chapter ->
+            if (hasHeading(chapter.title)) {
+                item(key = "chapter-$chapterIndex") {
+                    Text(chapter.title, style = MaterialTheme.typography.titleLarge)
                 }
-                itemsIndexed(chapter.paragraphs, key = { index, _ -> "paragraph-$chapterIndex-$index" }) { index, paragraph ->
-                    val interactions = if (onRead != null) {
-                        Modifier.pointerInput(chapterIndex, index, onRead) {
-                            detectTapGestures(onLongPress = { onRead(chapterIndex, index) })
-                        }.semantics {
-                            onLongClick(label = readLabel) {
-                                onRead(chapterIndex, index)
-                                true
-                            }
+            }
+            itemsIndexed(chapter.paragraphs, key = { index, _ -> "paragraph-$chapterIndex-$index" }) { index, paragraph ->
+                var menuOpen by remember { mutableStateOf(false) }
+                val interactions = if (onRead != null) {
+                    Modifier.pointerInput(chapterIndex, index) {
+                        detectTapGestures(onLongPress = { menuOpen = true })
+                    }.semantics {
+                        onLongClick(label = menuLabel) {
+                            menuOpen = true
+                            true
                         }
-                    } else Modifier
-                    val highlight = currentSentence.takeIf { currentParagraph == (chapterIndex to index) }
+                    }
+                } else Modifier
+                val highlight = currentSentence.takeIf { currentParagraph == (chapterIndex to index) }
+                Box {
                     ReadingParagraph(paragraph, highlight, interactions)
+                    if (onRead != null && menuOpen) {
+                        DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.article_read_paragraph)) },
+                                onClick = {
+                                    menuOpen = false
+                                    onRead(chapterIndex, index)
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }

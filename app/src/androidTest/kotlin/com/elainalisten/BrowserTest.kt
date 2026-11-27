@@ -3,6 +3,7 @@ package com.elainalisten
 import android.os.SystemClock
 import android.os.ParcelFileDescriptor.AutoCloseInputStream
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import android.net.Uri
 import android.view.ActionMode
 import android.view.Menu
@@ -187,6 +188,9 @@ class BrowserTest {
             }
             loadBrowser()
             readSelection("fallback")
+            compose.waitUntil(timeoutMillis = 8_000) {
+                compose.onAllNodesWithText(text(R.string.browser_read_from_here_fallback)).fetchSemanticsNodes().isNotEmpty()
+            }
             compose.onNodeWithText(text(R.string.browser_read_from_here_fallback)).assertIsDisplayed()
             assertEquals(listOf(fallback), reader.state.value.article?.chapters?.single()?.paragraphs)
         } finally {

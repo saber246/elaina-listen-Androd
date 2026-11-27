@@ -53,6 +53,8 @@ class ReadingFlowTest {
         extract.performClick()
         awaitText(paragraph)
         compose.onNodeWithText(paragraph).performTouchInput { longClick() }
+        assertTrue(activity.reading.state.value.article?.title != "河边故事")
+        compose.onNodeWithText(text(R.string.article_read_paragraph)).assertIsDisplayed().performClick()
         val reader = activity.reading
         awaitState { it.article?.title == "河边故事" && it.paragraphIndex == 1 }
         awaitState { it.playing && it.readyDurationMs > 1_000 }

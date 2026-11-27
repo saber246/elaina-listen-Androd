@@ -34,7 +34,7 @@ internal class AzureSpeechException(
     val retryAfterMs: Long? = null,
     val detail: Detail? = null,
 ) : Exception() {
-    enum class Reason { Credentials, Quota, Network }
+    enum class Reason { Credentials, Quota, Network, Audio }
     enum class Detail { Timeout, Connection, InvalidAudio, Tls }
 
     val isTransient: Boolean get() = when (httpStatus) {
@@ -172,8 +172,8 @@ internal object AzureSpeech : SpeechSynthesizer {
     override suspend fun synthesize(context: Context, text: String, voice: Voice): SpeechAudio =
         synthesize(AzureCredentialsStore(context).load(), voice, text)
 
-    private const val sampleRate = 24_000
-    private const val maxAudioBytes = 8 * 1024 * 1024
+    const val sampleRate = 24_000
+    const val maxAudioBytes = 8 * 1024 * 1024
 
     suspend fun testConnection(credentials: AzureCredentials, voice: Voice) {
         withContext(Dispatchers.IO) { synthesize(credentials, voice, "语音连接测试。") }
@@ -230,9 +230,11 @@ internal object AzureSpeech : SpeechSynthesizer {
                     output.write(buffer, 0, count)
                 }
             }
-            if (output.size() == 0 || output.size() % 2 != 0 || (expectedBytes >= 0 && output.size() != expectedBytes)) {
-                throw invalidAudio()
+            if (expectedBytes >= 0 && output.size() != expectedBytes) {
+                throw AzureSpeechException(AzureSpeechException.Reason.Network,
+                    detail = AzureSpeechException.Detail.Connection)
             }
+            if (output.size() == 0 || output.size() % 2 != 0) throw invalidAudio()
             return decodePcm(output.toByteArray())
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -255,7 +257,7 @@ internal object AzureSpeech : SpeechSynthesizer {
     }
 
     private fun invalidAudio() =
-        AzureSpeechException(AzureSpeechException.Reason.Network, detail = AzureSpeechException.Detail.InvalidAudio)
+        AzureSpeechException(AzureSpeechException.Reason.Audio, detail = AzureSpeechException.Detail.InvalidAudio)
 
     private fun HttpsURLConnection.retryAfterMs(): Long? {
         val value = getHeaderField("Retry-After")?.trim() ?: return null

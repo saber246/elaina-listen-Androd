@@ -29,9 +29,38 @@ internal class AzureRequestLimiter(
         }
     }
 
-    private companion object {
+    companion object {
         const val maxRequests = 15
         const val windowMs = 60_000L
+    }
+}
+
+internal fun azurePause(text: String): SpeechAudio? =
+    if (SpeechText.hasSpeakableContent(text)) null else azureSilence(SpeechText.pauseMs(text))
+
+internal fun azureSilence(durationMs: Long): SpeechAudio =
+    SpeechAudio(FloatArray((durationMs * AzureSpeech.sampleRate / 1_000).toInt()), AzureSpeech.sampleRate)
+
+internal class AzurePartRecovery {
+    var consecutiveFailures = 0
+        private set
+
+    fun reset() { consecutiveFailures = 0 }
+
+    suspend fun synthesize(
+        text: String,
+        wait: suspend (Long) -> Unit,
+        onSkipped: suspend (AzureSpeechException) -> Unit,
+        request: suspend () -> SpeechAudio,
+    ): SpeechAudio {
+        azurePause(text)?.let { return it }
+        return try {
+            retryAzureSynthesis(wait, request).also { consecutiveFailures = 0 }
+        } catch (error: AzureSpeechException) {
+            if (!error.isTransient || ++consecutiveFailures >= 3) throw error
+            onSkipped(error)
+            azureSilence(SpeechText.pauseMs(text))
+        }
     }
 }
 

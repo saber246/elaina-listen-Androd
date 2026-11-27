@@ -9,6 +9,7 @@ import com.elainalisten.mcp.McpActions
 import com.elainalisten.mcp.McpBridge
 import com.elainalisten.playback.ReadingViewModel
 import com.elainalisten.tts.AppSpeech
+import com.elainalisten.tts.AzureDownloads
 import com.elainalisten.tts.SpeechSynthesizer
 
 open class ElainaApplication : Application() {
@@ -19,6 +20,7 @@ open class ElainaApplication : Application() {
     internal val mcp by lazy { McpBridge(McpActions(this)) }
     internal val tabs by lazy { BrowserTabs(browserContext) }
     internal val browser get() = tabs.current
+    internal val downloads by lazy { AzureDownloads(this, speech) }
     internal val reading by lazy {
         ViewModelProvider.create(models, ViewModelProvider.AndroidViewModelFactory.getInstance(this))
             .get(ReadingViewModel::class)

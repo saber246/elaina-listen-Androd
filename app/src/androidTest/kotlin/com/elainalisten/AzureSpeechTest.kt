@@ -8,6 +8,7 @@ import com.elainalisten.tts.AzureCredentialsStore
 import com.elainalisten.tts.AzureSpeech
 import com.elainalisten.tts.AppSpeech
 import com.elainalisten.tts.AzureAudioCache
+import com.elainalisten.tts.AzurePartRecovery
 import com.elainalisten.tts.AzureRequestLimiter
 import com.elainalisten.tts.SpeechAudio
 import com.elainalisten.tts.retryAzureSynthesis
@@ -16,6 +17,7 @@ import com.elainalisten.tts.AzureSpeechException
 import com.elainalisten.tts.Voice
 import java.io.File
 import java.io.ByteArrayOutputStream
+import java.io.ByteArrayInputStream
 import java.io.StringReader
 import java.net.URL
 import java.net.SocketTimeoutException
@@ -167,6 +169,56 @@ class AzureSpeechTest {
     }
 
     @Test
+    fun punctuationStaysLocalAndOnlyThreeConsecutiveExhaustedSegmentsStopPlayback() = runBlocking {
+        val recovery = AzurePartRecovery()
+        val skipped = mutableListOf<AzureSpeechException>()
+        var requests = 0
+        val failure = AzureSpeechException(AzureSpeechException.Reason.Audio,
+            detail = AzureSpeechException.Detail.InvalidAudio)
+        suspend fun part(text: String, succeeds: Boolean = false): SpeechAudio =
+            recovery.synthesize(text, wait = {}, onSkipped = { skipped += it }) {
+                requests++
+                if (!succeeds) throw failure
+                SpeechAudio(floatArrayOf(0.25f), 24_000)
+            }
+
+        assertTrue(part("……").samples.all { it == 0f })
+        assertEquals(0, requests)
+        assertTrue(part("这段音频为空").samples.all { it == 0f })
+        assertEquals(5, requests)
+        assertArrayEquals(floatArrayOf(0.25f), part("下一段正常。", succeeds = true).samples, 0f)
+        assertEquals(0, recovery.consecutiveFailures)
+        part("第一段失败")
+        part("——")
+        part("第二段失败")
+        assertEquals(2, recovery.consecutiveFailures)
+        assertEquals(failure, runCatching { part("第三段失败") }.exceptionOrNull())
+        assertEquals(3, skipped.size)
+        assertEquals(21, requests)
+    }
+
+    @Test
+    fun completeEmptyResponseAndTruncatedPcmHaveDistinctCauses() = runBlocking {
+        val credentials = AzureCredentials("eastasia", "test-key")
+        suspend fun failure(body: ByteArray, declaredBytes: Int, text: String): AzureSpeechException =
+            runCatching {
+                AzureSpeech.synthesize(credentials, Voice.AzureXiaoxiao, text) { url ->
+                    object : ErrorConnection(url, 200) {
+                        override fun getContentLength() = declaredBytes
+                        override fun getInputStream() = ByteArrayInputStream(body)
+                    }
+                }
+            }.exceptionOrNull() as AzureSpeechException
+
+        val empty = failure(byteArrayOf(), 0, "……")
+        assertEquals(AzureSpeechException.Reason.Audio, empty.reason)
+        assertEquals(AzureSpeechException.Detail.InvalidAudio, empty.detail)
+        val truncated = failure(byteArrayOf(0, 0), 4, "正常正文")
+        assertEquals(AzureSpeechException.Reason.Network, truncated.reason)
+        assertEquals(AzureSpeechException.Detail.Connection, truncated.detail)
+    }
+
+    @Test
     fun synthesisRetainsTheActualHttpStatus() = runBlocking {
         val cases = mapOf(401 to AzureSpeechException.Reason.Credentials,
             429 to AzureSpeechException.Reason.Quota, 503 to AzureSpeechException.Reason.Network)
@@ -183,7 +235,7 @@ class AzureSpeechTest {
         }
     }
 
-    private class ErrorConnection(url: URL, private val status: Int) : HttpsURLConnection(url) {
+    private open class ErrorConnection(url: URL, private val status: Int) : HttpsURLConnection(url) {
         override fun getResponseCode() = status
         override fun getHeaderField(name: String?) = if (status == 429 && name == "Retry-After") "5" else null
         override fun getOutputStream() = ByteArrayOutputStream()

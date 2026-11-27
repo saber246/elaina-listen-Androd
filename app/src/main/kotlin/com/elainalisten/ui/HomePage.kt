@@ -46,6 +46,7 @@ internal fun HomePage(
     recent: Bookmark?,
     onBookmarks: () -> Unit,
     onQueue: () -> Unit,
+    onDownloads: () -> Unit,
     onResume: () -> Unit,
     onOpenBrowser: () -> Unit,
     onPaste: () -> Unit,
@@ -59,6 +60,8 @@ internal fun HomePage(
                 stringResource(R.string.home_queue_count, pendingQueueCount),
                 Modifier.weight(1f).fillMaxHeight().testTag("home-queue"), onQueue)
         }
+        HomeShortcut(R.drawable.ic_download, stringResource(R.string.nav_downloads), null,
+            Modifier.fillMaxWidth().testTag("home-downloads"), onDownloads)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.home_continue), style = MaterialTheme.typography.titleMedium)
             RecentReadingCard(recent, onResume)

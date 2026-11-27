@@ -67,6 +67,7 @@ import com.elainalisten.data.Bookmark
 import com.elainalisten.mcp.McpBridge
 import com.elainalisten.playback.ReadingViewModel
 import com.elainalisten.tts.Voice
+import com.elainalisten.tts.DownloadedArticle
 import com.elainalisten.ui.theme.AppearancePreferences
 import com.elainalisten.ui.theme.themeGold
 import kotlinx.coroutines.flow.StateFlow
@@ -98,6 +99,8 @@ internal fun ElainaApp(
     var inputError by rememberSaveable { mutableStateOf<Int?>(null) }
     var homeWebReading by remember { mutableStateOf<HomeWebReading?>(null) }
     var savedArticleId by rememberSaveable { mutableStateOf<String?>(null) }
+    var downloadedArticleId by rememberSaveable { mutableStateOf<String?>(null) }
+    var downloadRequest by remember { mutableStateOf<ReadableArticle?>(null) }
     var importSeriesId by rememberSaveable { mutableStateOf<String?>(null) }
     var joiningSeries by remember { mutableStateOf(emptySet<String>()) }
     val catalogs by reading.catalogs.collectAsStateWithLifecycle()
@@ -388,6 +391,7 @@ internal fun ElainaApp(
                     recent = recent,
                     onBookmarks = { open(Destination.Bookmarks) },
                     onQueue = { open(Destination.Queue) },
+                    onDownloads = { open(Destination.Downloads) },
                     onOpenBrowser = { select(Destination.Browser) },
                     onPaste = { showInput(HomeInputMode.Text) },
                     onResume = {
@@ -444,7 +448,8 @@ internal fun ElainaApp(
                 val article by reading.preview.collectAsStateWithLifecycle()
                 article?.let { content ->
                     WatchCatalog(content.pixivSeries)
-                    ArticlePage(content, libraryActions(content)) { chapter, paragraph ->
+                    ArticlePage(content, libraryActions(content),
+                        onDownload = if (content.incomplete) null else ({ downloadRequest = content })) { chapter, paragraph ->
                         reading.playArticle(content, chapter, paragraph)
                         navController.popBackStack(Destination.Browser.route, inclusive = false)
                         select(Destination.Player)
@@ -464,6 +469,35 @@ internal fun ElainaApp(
                     scope.launch { snackbar.showSnackbar(resources.getString(R.string.queue_failed)) }
                 })
             }
+            composable(Destination.Downloads.route) {
+                DownloadsPage(reading.downloads, onPlay = { id ->
+                    scope.launch {
+                        reading.downloads.article(id)?.let { content ->
+                            reading.playDownloaded(content)
+                            select(Destination.Player)
+                        }
+                    }
+                }, onOriginal = { id ->
+                    downloadedArticleId = id
+                    open(Destination.DownloadArticle)
+                })
+            }
+            composable(Destination.DownloadArticle.route) {
+                val id = downloadedArticleId
+                val items by reading.downloads.items.collectAsStateWithLifecycle()
+                val content by produceState<DownloadedArticle?>(null, id) {
+                    value = id?.let { reading.downloads.article(it) }
+                }
+                content?.let { download ->
+                    val canPlay = items.any { it.id == id && it.complete }
+                    ArticlePage(download.article, libraryActions(download.article), onRead = if (!canPlay) null else {
+                        { chapter, paragraph ->
+                            reading.playDownloaded(download, chapter, paragraph)
+                            select(Destination.Player)
+                        }
+                    })
+                }
+            }
             composable(Destination.ReadingArticle.route) {
                 val state by reading.state.collectAsStateWithLifecycle()
                 state.article?.let { article ->
@@ -471,7 +505,13 @@ internal fun ElainaApp(
                     ArticlePage(article, libraryActions(article),
                         currentParagraph = state.chapterIndex to state.paragraphIndex,
                         currentSentence = state.sentenceRange,
-                        onOpenSource = { url -> if (tabs.current.open(url)) select(Destination.Browser) })
+                        onOpenSource = { url -> if (tabs.current.open(url)) select(Destination.Browser) },
+                        onDownload = if (article.incomplete) null else ({ downloadRequest = article }),
+                        showStart = false,
+                        onRead = { chapter, paragraph ->
+                            reading.readFromOriginal(article, chapter, paragraph)
+                            select(Destination.Player)
+                        })
                 }
             }
             composable(Destination.Bookmarks.route) {
@@ -497,7 +537,13 @@ internal fun ElainaApp(
                     ArticlePage(content, libraryActions(content),
                         currentParagraph = active?.let { it.chapterIndex to it.paragraphIndex },
                         currentSentence = active?.sentenceRange,
-                        onOpenSource = { url -> if (tabs.current.open(url)) select(Destination.Browser) })
+                        onOpenSource = { url -> if (tabs.current.open(url)) select(Destination.Browser) },
+                        onDownload = if (content.incomplete) null else ({ downloadRequest = content }),
+                        showStart = false,
+                        onRead = { chapter, paragraph ->
+                            reading.readFromOriginal(content, chapter, paragraph)
+                            select(Destination.Player)
+                        })
                 }
             }
             composable(Destination.Voices.route) {
@@ -520,6 +566,14 @@ internal fun ElainaApp(
             }
             composable(Destination.About.route) { AboutPage() }
         }
+    }
+    downloadRequest?.let { article ->
+        val length by reading.segmentLength.collectAsStateWithLifecycle()
+        ArticleDownloadDialog(reading.downloads, article, reading.preferredDownloadVoice(article), length,
+            onDismiss = { downloadRequest = null }, onStart = {
+                downloadRequest = null
+                open(Destination.Downloads)
+            })
     }
     homeInput?.let { mode ->
         ManualReadingDialog(onDismiss = { homeInput = null }, onRead = ::submitHomeInput,

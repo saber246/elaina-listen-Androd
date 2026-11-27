@@ -319,7 +319,8 @@ private fun PlaybackOptions(state: ReadingState, chapter: Chapter, reading: Read
 private fun PlaybackStatus(state: ReadingState) {
     val colors = MaterialTheme.colorScheme
     val problem = when (state.problem) {
-        ReadingProblem.Synthesis -> state.azureProblem?.message
+        ReadingProblem.Synthesis -> if (state.azureConsecutiveFailure) R.string.azure_consecutive_failure
+            else state.azureProblem?.message
             ?: if (state.matchaEngineFailed) R.string.matcha_engine_failed else R.string.player_error_synthesis
         ReadingProblem.NextPage -> R.string.auto_failed
         ReadingProblem.Playback -> R.string.player_error_playback
@@ -331,18 +332,19 @@ private fun PlaybackStatus(state: ReadingState) {
         Text(stringResource(problem), color = colors.error)
         if (state.problem == ReadingProblem.Synthesis) {
             state.azureHttpStatus?.let { Text(stringResource(R.string.azure_test_http_error, it), color = colors.error) }
-            val detail = when (state.azureFailureDetail) {
-                AzureSpeechException.Detail.Timeout -> R.string.azure_playback_timeout
-                AzureSpeechException.Detail.Connection -> R.string.azure_playback_connection
-                AzureSpeechException.Detail.InvalidAudio -> R.string.azure_playback_invalid_audio
-                AzureSpeechException.Detail.Tls -> R.string.azure_playback_tls
-                null -> null
-            }
-            detail?.let { Text(stringResource(it), color = colors.error) }
+            val detail = state.azureFailureDetail?.message
+            if (detail != null && detail != problem) Text(stringResource(detail), color = colors.error)
         }
         return
     }
     if (state.turningPage) Text(stringResource(R.string.auto_waiting), style = MaterialTheme.typography.bodyMedium)
+    state.azureSkipNotice?.let { notice ->
+        val error = notice.error
+        val reason = if (error.httpStatus != null) stringResource(R.string.azure_test_http_error, error.httpStatus)
+            else stringResource(error.detail?.message ?: error.reason.message)
+        Text(stringResource(R.string.azure_skipped_segment, notice.part, reason), color = colors.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall)
+    }
     state.matchaNotice?.let { notice ->
         val message = when (notice.reason) {
             MatchaSentenceFailure.EmptyAudio -> R.string.matcha_skipped_sentence
@@ -359,6 +361,14 @@ private fun PlaybackStatus(state: ReadingState) {
             color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 }
+
+internal val AzureSpeechException.Detail.message: Int
+    get() = when (this) {
+        AzureSpeechException.Detail.Timeout -> R.string.azure_playback_timeout
+        AzureSpeechException.Detail.Connection -> R.string.azure_playback_connection
+        AzureSpeechException.Detail.InvalidAudio -> R.string.azure_playback_invalid_audio
+        AzureSpeechException.Detail.Tls -> R.string.azure_playback_tls
+    }
 
 @Composable
 private fun ChapterPicker(chapters: List<Chapter>, onDismiss: () -> Unit, onSelect: (Int) -> Unit) {

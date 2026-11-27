@@ -76,13 +76,13 @@ class StagePlaybackTest {
             val reader = app.reading
             val first = "水流过石桥。"
             val second = "村口亮起了灯。"
-            val article = ReadableArticle("收藏限流重试", null, listOf(Chapter("第一章", listOf(first, second))))
+            val article = ReadableArticle("收藏验证重试", null, listOf(Chapter("第一章", listOf(first, second))))
             val firstRequests = AtomicInteger()
             val secondRequests = AtomicInteger()
             testApp.azureSpeechOverride = { text ->
                 if (text == first) firstRequests.incrementAndGet()
-                if (text == second && secondRequests.incrementAndGet() <= 5) {
-                    throw AzureSpeechException(AzureSpeechException.Reason.Quota, 429, retryAfterMs = 1_000)
+                if (text == second && secondRequests.incrementAndGet() == 1) {
+                    throw AzureSpeechException(AzureSpeechException.Reason.Credentials, 401)
                 }
                 SpeechAudio(FloatArray(72_000), 24_000)
             }
@@ -91,13 +91,13 @@ class StagePlaybackTest {
                     .copy(voiceId = Voice.AzureXiaoxiao.id)
                 instrumentation.runOnMainSync { assertTrue(reader.restoreBookmark(bookmark)) }
                 await { reader.state.value.problem == ReadingProblem.Synthesis && !reader.state.value.playRequested }
-                assertEquals(429, reader.state.value.azureHttpStatus)
+                assertEquals(401, reader.state.value.azureHttpStatus)
                 assertEquals(1, reader.state.value.readyParts)
-                assertEquals(5, secondRequests.get())
+                assertEquals(1, secondRequests.get())
                 instrumentation.runOnMainSync { assertTrue(reader.restoreBookmark(bookmark)) }
                 await { reader.state.value.paragraphIndex == 1 && reader.state.value.playing }
                 assertEquals(1, firstRequests.get())
-                assertEquals(6, secondRequests.get())
+                assertEquals(2, secondRequests.get())
                 assertNull(reader.state.value.problem)
             } finally {
                 testApp.azureSpeechOverride = null
@@ -152,6 +152,38 @@ class StagePlaybackTest {
             } finally {
                 testApp.azureSpeechOverride = null
                 instrumentation.runOnMainSync { reader.pause() }
+            }
+        }
+    }
+
+    @Test
+    fun azurePlaybackSkipsExhaustedAudioAndContinuesPastPunctuation() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val testApp = app as PlaybackTestApplication
+            val reader = app.reading
+            val broken = "这一段响应始终为空。"
+            val after = "这一段恢复正常。"
+            val article = ReadableArticle("空音频后续播", null, listOf(Chapter("第一章",
+                listOf("第一段正常。", "……", broken, after))))
+            val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
+            testApp.azureSpeechOverride = { text ->
+                calls += text
+                if (text == broken) throw AzureSpeechException(AzureSpeechException.Reason.Audio,
+                    detail = AzureSpeechException.Detail.InvalidAudio)
+                SpeechAudio(FloatArray(48_000), 24_000)
+            }
+            try {
+                instrumentation.runOnMainSync {
+                    reader.setSpeed(1f)
+                    reader.playArticle(article, voice = Voice.AzureXiaoxiao)
+                }
+                await { reader.state.value.playing && reader.state.value.paragraphIndex == 3 }
+                assertEquals(listOf("第一段正常。") + List(5) { broken } + after, calls.toList())
+                assertEquals(3, reader.state.value.azureSkipNotice?.part)
+                assertNull(reader.state.value.problem)
+            } finally {
+                instrumentation.runOnMainSync { reader.pause() }
+                testApp.azureSpeechOverride = null
             }
         }
     }

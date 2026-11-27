@@ -237,6 +237,7 @@ internal val AzureSpeechException.Reason.message: Int
         AzureSpeechException.Reason.Credentials -> R.string.azure_invalid_credentials
         AzureSpeechException.Reason.Quota -> R.string.azure_quota
         AzureSpeechException.Reason.Network -> R.string.azure_network
+        AzureSpeechException.Reason.Audio -> R.string.azure_playback_invalid_audio
     }
 
 private sealed interface PreviewStatus {

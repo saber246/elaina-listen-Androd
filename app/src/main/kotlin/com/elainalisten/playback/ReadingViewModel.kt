@@ -33,7 +33,10 @@ import com.elainalisten.data.BookmarkFolder
 import com.elainalisten.data.QueueEntry
 import com.elainalisten.data.ReadingResume
 import com.elainalisten.tts.AppSpeech
+import com.elainalisten.tts.AzureDownloads
+import com.elainalisten.tts.AzurePartRecovery
 import com.elainalisten.tts.AzureSpeechException
+import com.elainalisten.tts.DownloadedArticle
 import com.elainalisten.tts.MatchaEngineException
 import com.elainalisten.tts.MatchaSentenceException
 import com.elainalisten.tts.MatchaSentenceFailure
@@ -43,8 +46,8 @@ import com.elainalisten.tts.SpeechSynthesis
 import com.elainalisten.tts.SpeechText
 import com.elainalisten.tts.Voice
 import com.elainalisten.tts.VoicePreferences
-import com.elainalisten.tts.retryAzureSynthesis
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -68,6 +71,7 @@ internal enum class ReadingProblem { Synthesis, Playback, NextPage, Queue, Pixiv
 
 internal data class SeriesImportProgress(val saved: Int, val total: Int, val added: Int)
 internal data class MatchaNotice(val paragraph: Int, val sentence: Int, val reason: MatchaSentenceFailure)
+internal data class AzureSkipNotice(val part: Int, val error: AzureSpeechException)
 
 internal data class ReadingState(
     val article: ReadableArticle? = null,
@@ -92,6 +96,8 @@ internal data class ReadingState(
     val azureProblem: AzureSpeechException.Reason? = null,
     val azureHttpStatus: Int? = null,
     val azureFailureDetail: AzureSpeechException.Detail? = null,
+    val azureSkipNotice: AzureSkipNotice? = null,
+    val azureConsecutiveFailure: Boolean = false,
     val matchaNotice: MatchaNotice? = null,
     val matchaEngineFailed: Boolean = false,
 )
@@ -99,6 +105,7 @@ internal data class ReadingState(
 @OptIn(UnstableApi::class)
 internal class ReadingViewModel(private val application: Application) : AndroidViewModel(application) {
     private val browser get() = (application as ElainaApplication).browser
+    val downloads get() = (application as ElainaApplication).downloads
     private val database = BookmarkDatabase.open(application)
     private val bookmarkDao = database.bookmarks()
     private val queueDao = database.queue()
@@ -218,14 +225,29 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         chapter: Int = 0,
         paragraph: Int = 0,
         voice: Voice = voicePreferences.defaultVoice,
+        length: Int = segmentLength.value,
+        downloadOnly: Boolean = false,
     ) {
         queueRequest?.cancel()
         checkpoint()
-        readingTab = browser.takeIf { article.sourceUrl != null }
+        readingTab = if (article.sourceUrl != null && !downloadOnly) browser else null
         resetPageChain(article)
         showArticle(article)
-        startChapter(article, chapter, paragraph, voice, Bookmark.idFor(article))
+        startChapter(article, chapter, paragraph, voice, Bookmark.idFor(article),
+            segmentLength = length, downloadOnly = downloadOnly)
         startService()
+    }
+
+    fun playDownloaded(content: DownloadedArticle, chapter: Int = 0, paragraph: Int = 0) =
+        playArticle(content.article, chapter, paragraph, content.voice, content.segmentLength, downloadOnly = true)
+
+    fun preferredDownloadVoice(article: ReadableArticle): Voice =
+        active?.takeIf { it.article == article }?.voice ?: voicePreferences.defaultVoice
+
+    fun readFromOriginal(article: ReadableArticle, chapter: Int, paragraph: Int) {
+        val current = active?.takeIf { it.article == article }
+        playArticle(article, chapter, paragraph, current?.voice ?: voicePreferences.defaultVoice,
+            current?.segmentLength ?: segmentLength.value, current?.downloadOnly ?: false)
     }
 
     fun selectChapter(index: Int) {
@@ -235,7 +257,8 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
             checkpoint()
             cancelPageTurn()
             startChapter(article, index, 0, current.voice, current.bookmarkId ?: Bookmark.idFor(article),
-                segmentLength = active?.segmentLength ?: segmentLength.value, queueId = active?.queueId)
+                segmentLength = active?.segmentLength ?: segmentLength.value, queueId = active?.queueId,
+                downloadOnly = active?.downloadOnly == true)
             startService()
         }
     }
@@ -249,6 +272,8 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         val next = reading.copy(
             first = (reading.first + offset).coerceAtMost(reading.parts.lastIndex),
             voice = voice,
+            downloadOnly = false,
+            azureRecovery = AzurePartRecovery(),
             file = cacheFile(),
             initialFraction = fraction.coerceIn(0.0, 1.0),
             initialOffsetMs = 0,
@@ -286,7 +311,9 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         }
         if (current.problem == ReadingProblem.NextPage || current.problem == ReadingProblem.PixivSeries) return
         if (current.problem == ReadingProblem.Synthesis && current.azureProblem != null) {
-            mutableState.update { it.copy(problem = null, azureProblem = null, azureHttpStatus = null, azureFailureDetail = null) }
+            reading.azureRecovery.reset()
+            mutableState.update { it.copy(problem = null, azureProblem = null, azureHttpStatus = null,
+                azureFailureDetail = null, azureConsecutiveFailure = false) }
             launchWriter(reading)
             player.play()
             refresh()
@@ -433,6 +460,8 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         saved: Bookmark? = null,
         segmentLength: Int = saved?.segmentLength ?: this.segmentLength.value,
         queueId: String? = null,
+        downloadOnly: Boolean = false,
+        azureRecovery: AzurePartRecovery = AzurePartRecovery(),
     ) {
         val parts = article.chapters.getOrNull(chapter)?.paragraphs?.flatMapIndexed { index, text ->
             chapterParts(index, text, segmentLength)
@@ -442,7 +471,8 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
             ?: parts.indexOfFirst { it.paragraph >= paragraph }.coerceAtLeast(0)
         begin(Reading(article, chapter, parts, first, voice, cacheFile(), bookmarkId, segmentLength, queueId,
             initialOffsetMs = saved?.offsetMs ?: 0L,
-            positionBase = saved?.let { (it.positionMs - it.offsetMs).coerceAtLeast(0) } ?: 0L),
+            positionBase = saved?.let { (it.positionMs - it.offsetMs).coerceAtLeast(0) } ?: 0L,
+            downloadOnly = downloadOnly, azureRecovery = azureRecovery),
             autoplay = true)
     }
 
@@ -483,6 +513,8 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                 previous?.join()
                 val synthesizer = (application as ElainaApplication).speech
                 withContext(Dispatchers.IO) {
+                    val archiveId = if (reading.voice.isOffline) null else AzureDownloads.key(
+                        reading.article, reading.encodedArticle, reading.voice, reading.segmentLength)
                     RandomAccessFile(reading.file, "rw").use { output ->
                         output.setLength(startByte)
                         output.seek(startByte)
@@ -507,12 +539,28 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                                     }
                                 }
                             } else {
-                                val audio = retryAzureSynthesis(wait = { waitMs ->
-                                    delay(waitMs)
-                                    while (!withContext(Dispatchers.Main.immediate) { canPrefetch(reading, requestedPart) }) {
-                                        delay(250)
-                                    }
-                                }) { synthesize(part.text) }
+                                val audio = reading.azureRecovery.synthesize(
+                                    part.text,
+                                    wait = { waitMs ->
+                                        delay(waitMs)
+                                        while (!withContext(Dispatchers.Main.immediate) { canPrefetch(reading, requestedPart) }) {
+                                            delay(250)
+                                        }
+                                    },
+                                    onSkipped = { error ->
+                                        android.util.Log.w("AzurePlayback",
+                                            "Skipped segment ${partIndex + 1}: reason=${error.reason}, status=${error.httpStatus}, detail=${error.detail}")
+                                        withContext(Dispatchers.Main.immediate) {
+                                            if (active === reading) mutableState.update {
+                                                it.copy(azureSkipNotice = AzureSkipNotice(partIndex + 1, error))
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    downloads.audio(checkNotNull(archiveId), reading.chapter, partIndex)
+                                        ?: if (reading.downloadOnly) throw IOException("Downloaded audio unavailable")
+                                        else synthesize(part.text)
+                                }
                                 audio to estimatedSentenceCues(part, audio.durationMs)
                             }
                             val bytes = audio.toWavBytes()
@@ -531,7 +579,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: AzureSpeechException) {
-                if (active === reading) failSynthesis(error)
+                if (active === reading) failSynthesis(error, reading.azureRecovery.consecutiveFailures >= 3)
             } catch (error: MatchaEngineException) {
                 android.util.Log.w("MatchaSpeech", "Offline engine unavailable: ${error.cause?.javaClass?.simpleName}")
                 if (active === reading) {
@@ -677,7 +725,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
 
     private fun hasNextChapter(reading: Reading): Boolean =
         reading.chapter + 1 in reading.article.chapters.indices &&
-            (automatic.value || reading.queueId != null || reading.article.pixivFull)
+            (automatic.value || reading.queueId != null || reading.article.pixivFull || reading.downloadOnly)
 
     private fun hasNextWebPage(article: ReadableArticle): Boolean {
         val page = article.pagination
@@ -689,7 +737,8 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         ?.takeIf { seriesAutomatic.value && reading.queueId == null && followAllowed }
 
     private fun canAdvance(reading: Reading): Boolean =
-        hasNextChapter(reading) || hasNextWebPage(reading.article) || reading.queueId != null || nextSeriesNovel(reading) != null
+        hasNextChapter(reading) || !reading.downloadOnly &&
+            (hasNextWebPage(reading.article) || reading.queueId != null || nextSeriesNovel(reading) != null)
 
     private fun advanceIfFinished(reading: Reading) {
         val current = state.value
@@ -714,7 +763,8 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                 hasNextChapter(reading) -> {
                     pageTurn = null
                     startChapter(reading.article, reading.chapter + 1, 0, reading.voice, reading.bookmarkId,
-                        segmentLength = reading.segmentLength, queueId = reading.queueId)
+                        segmentLength = reading.segmentLength, queueId = reading.queueId,
+                        downloadOnly = reading.downloadOnly, azureRecovery = reading.azureRecovery)
                 }
                 hasNextWebPage(reading.article) -> advanceWebPage(reading)
                 reading.queueId != null -> advanceQueue(reading.queueId)
@@ -762,7 +812,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         pageTurn = null
         showArticle(result)
         startChapter(result, 0, 0, reading.voice, reading.bookmarkId,
-            segmentLength = reading.segmentLength, queueId = reading.queueId)
+            segmentLength = reading.segmentLength, queueId = reading.queueId, azureRecovery = reading.azureRecovery)
     }
 
     private fun stopTransition(problem: ReadingProblem? = null) {
@@ -783,7 +833,8 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
             visitedPages += WebAddress.pageId(url)
             pageTurn = null
             showArticle(result)
-            startChapter(result, 0, 0, reading.voice, Bookmark.idFor(result), segmentLength = reading.segmentLength)
+            startChapter(result, 0, 0, reading.voice, Bookmark.idFor(result), segmentLength = reading.segmentLength,
+                azureRecovery = reading.azureRecovery)
         }
     }
 
@@ -1185,14 +1236,15 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         }
     }
 
-    private fun failSynthesis(error: AzureSpeechException? = null) {
+    private fun failSynthesis(error: AzureSpeechException? = null, consecutiveFailure: Boolean = false) {
         if (error != null) {
             android.util.Log.w("AzurePlayback",
                 "Synthesis stopped: reason=${error.reason}, status=${error.httpStatus}, detail=${error.detail}, readyParts=${state.value.readyParts}")
         }
         mutableState.update { it.copy(generating = false, problem = ReadingProblem.Synthesis,
-            azureProblem = error?.reason, azureHttpStatus = error?.httpStatus, azureFailureDetail = error?.detail) }
-        if (packets.isEmpty() || player.playbackState == Player.STATE_ENDED) player.pause()
+            azureProblem = error?.reason, azureHttpStatus = error?.httpStatus, azureFailureDetail = error?.detail,
+            azureConsecutiveFailure = consecutiveFailure) }
+        if (consecutiveFailure || packets.isEmpty() || player.playbackState == Player.STATE_ENDED) player.pause()
         refresh()
     }
 
@@ -1259,6 +1311,8 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         val initialFraction: Double = 0.0,
         val initialOffsetMs: Long = 0,
         val positionBase: Long = 0,
+        val downloadOnly: Boolean = false,
+        val azureRecovery: AzurePartRecovery = AzurePartRecovery(),
     ) {
         val encodedArticle = Bookmark.encodeArticle(article)
         val characterCount = article.characterCount

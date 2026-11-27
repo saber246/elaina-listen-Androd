@@ -10,6 +10,13 @@ internal object SpeechText {
     private const val sentenceEndings = "。！？；!?;\n\r"
     private const val clauseEndings = "，、：,:… "
 
+    fun hasSpeakableContent(text: String): Boolean = text.codePoints().anyMatch { point ->
+        Character.isLetterOrDigit(point) || Character.getType(point) == Character.LETTER_NUMBER.toInt() ||
+            Character.getType(point) == Character.OTHER_NUMBER.toInt()
+    }
+
+    fun pauseMs(text: String): Long = estimateMs(text).coerceIn(100, 300)
+
     fun sentences(text: String): List<IntRange> = buildList {
         val boundaries = BreakIterator.getSentenceInstance(Locale.SIMPLIFIED_CHINESE)
         boundaries.setText(text)

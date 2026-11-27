@@ -1,6 +1,7 @@
 package com.elainalisten
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
@@ -164,7 +165,7 @@ class SeriesLibraryTest {
             compose.onNodeWithText(text(R.string.queue_item_added)).assertIsNotEnabled()
             compose.onNodeWithText(text(R.string.bookmarks_saved)).assertIsNotEnabled()
             compose.onNodeWithTag("article-body").performTouchInput { swipeUp() }
-            compose.onNodeWithTag("article-actions").assertIsDisplayed()
+            compose.onNodeWithTag("article-actions").assertIsNotDisplayed()
         } finally {
             appCall {
                 for (id in listOf(firstId, secondId, tenthId)) {
