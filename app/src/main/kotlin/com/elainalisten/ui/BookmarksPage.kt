@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.elainalisten.R
 import com.elainalisten.data.Bookmark
 import com.elainalisten.data.BookmarkFolder
+import com.elainalisten.data.NovelTags
 import com.elainalisten.data.PixivCatalog
 import com.elainalisten.article.PixivNovel
 import com.elainalisten.article.PixivEntry
@@ -293,6 +294,9 @@ private fun BookmarkCard(
         bookmark.url?.let { Uri.parse(it).host?.removePrefix("www.") } ?: stringResource(R.string.bookmark_local)
     }
     val count = characterCountLabel(bookmark.characterCount?.toLong())
+    val tags by produceState(emptyList(), bookmark.title, bookmark.displayName, bookmark.article) {
+        value = withContext(Dispatchers.Default) { NovelTags.tagsFor(bookmark) }
+    }
     OutlinedCard(onClick = onOpenOriginal, modifier = Modifier.fillMaxWidth()
         .padding(start = if (compact) 12.dp else 0.dp)
         .testTag("bookmark-card-${bookmark.id}")) {
@@ -304,6 +308,9 @@ private fun BookmarkCard(
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(if (compact) "$count · $metadata" else "$metadata · $count",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (tags.isNotEmpty()) Text(tags.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (compact) TextButton(onClick = onResume) {

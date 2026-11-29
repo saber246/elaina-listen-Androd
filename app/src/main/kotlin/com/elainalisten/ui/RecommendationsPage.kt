@@ -6,14 +6,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
@@ -37,13 +34,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.elainalisten.R
-import com.elainalisten.browser.WebAddress
 import com.elainalisten.data.Bookmark
 import com.elainalisten.data.BraveNovelSearch
+import com.elainalisten.data.CollectionTaste
 import com.elainalisten.data.NovelQuery
 import com.elainalisten.data.NovelRecommendation
 import com.elainalisten.data.NovelRecommendations
 import com.elainalisten.data.NovelSearchException
+import com.elainalisten.data.NovelTags
 import com.elainalisten.data.PixivCatalog
 import java.io.IOException
 import kotlinx.coroutines.CoroutineStart
@@ -62,42 +60,62 @@ internal fun RecommendationsPage(
     onOpen: (String) -> Unit,
     search: suspend (String, NovelQuery) -> List<NovelRecommendation> = remember { BraveNovelSearch() }::search,
 ) {
-    val eligible = remember(bookmarks) {
-        bookmarks.filter { !it.isWebsite && it.url?.let(WebAddress::isAllowed) == true }
+    val all = remember(bookmarks) { bookmarks.filterNot(Bookmark::isWebsite) }
+    val profile by produceState<CollectionTaste?>(null, all) {
+        value = withContext(Dispatchers.Default) { NovelTags.profile(all) }
     }
-    var selection by rememberSaveable { mutableStateOf<List<String>?>(null) }
-    val selected = eligible.let { entries ->
-        selection?.let { ids -> entries.filter { it.id in ids } } ?: entries.take(NovelRecommendations.maxSeeds)
+    val taste = profile
+    val queries = remember(taste) { taste?.let(NovelRecommendations::queries).orEmpty() }
+    val local by produceState(emptyList(), all, catalogs) {
+        value = withContext(Dispatchers.Default) { NovelRecommendations.local(all, catalogs) }
     }
-    var keywords by rememberSaveable { mutableStateOf("") }
-    val all = remember(bookmarks) { bookmarks.toList() }
-    val queries = remember(selected, keywords) { NovelRecommendations.queries(selected, keywords) }
-    val local by produceState(emptyList(), all, selected, catalogs) {
-        value = withContext(Dispatchers.Default) { NovelRecommendations.local(selected, all, catalogs) }
-    }
-    var showSeeds by remember { mutableStateOf(false) }
+    var showTags by remember { mutableStateOf(false) }
     var showKey by remember { mutableStateOf(false) }
-    var showQueries by remember { mutableStateOf(false) }
     var searchResults by rememberSaveable(stateSaver = searchResultsSaver) { mutableStateOf(SearchResults()) }
     var error by remember { mutableStateOf<Int?>(null) }
     var pending by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
 
     PageColumn {
-        if (eligible.isEmpty()) Text(stringResource(R.string.recommend_empty_library))
+        if (all.isEmpty()) Text(stringResource(R.string.recommend_empty_library))
+        else if (taste == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         else {
-            Text(stringResource(R.string.recommend_seed_count, selected.size), style = MaterialTheme.typography.titleMedium)
-            selected.forEach { Text(it.displayName ?: it.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            TextButton(onClick = { showSeeds = true }, enabled = pending == null) {
-                Text(stringResource(R.string.recommend_choose))
+            Text(stringResource(R.string.recommend_profile_count, taste.works.size), style = MaterialTheme.typography.titleMedium)
+            if (queries.isEmpty()) Text(stringResource(R.string.recommend_no_tags))
+            else {
+                Text(stringResource(R.string.recommend_active_tags, queries.joinToString("、") { it.tag }),
+                    style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(if (searchKey.isEmpty()) R.string.recommend_browser_note else R.string.recommend_send_note),
+                    style = MaterialTheme.typography.bodySmall)
             }
-            OutlinedTextField(keywords, { keywords = it.take(80); searchResults = SearchResults(); error = null },
-                modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = pending == null,
-                label = { Text(stringResource(R.string.recommend_keywords)) })
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { showQueries = true }, enabled = queries.isNotEmpty() && pending == null) {
+                Button(onClick = {
+                    if (searchKey.isEmpty()) {
+                        onOpen(NovelRecommendations.browserSearch(queries))
+                    } else {
+                        searchResults = SearchResults()
+                        error = null
+                        pending = scope.launch(start = CoroutineStart.LAZY) {
+                            try {
+                                val hits = queries.map { query -> query to search(searchKey, query) }
+                                searchResults = SearchResults(NovelRecommendations.rank(hits, all, taste)
+                                    .filterNot { candidate -> local.any { it.url == candidate.url } })
+                            } catch (failure: NovelSearchException) {
+                                error = failure.status
+                            } catch (_: IOException) {
+                                error = -1
+                            } catch (_: JSONException) {
+                                error = -1
+                            } finally {
+                                pending = null
+                            }
+                        }
+                        pending?.start()
+                    }
+                }, enabled = queries.isNotEmpty() && pending == null) {
                     Text(stringResource(R.string.recommend_search))
                 }
+                TextButton(onClick = { showTags = true }) { Text(stringResource(R.string.recommend_show_tags)) }
                 TextButton(onClick = { showKey = true }, enabled = pending == null) {
                     Text(stringResource(if (searchKey.isEmpty()) R.string.recommend_add_key else R.string.recommend_edit_key))
                 }
@@ -128,13 +146,8 @@ internal fun RecommendationsPage(
             hits.forEach { RecommendationCard(it, onOpen) }
         }
     }
-    if (showSeeds) {
-        SeedPicker(eligible, selected.map { it.id }.toSet(), onDismiss = { showSeeds = false }) {
-            selection = it.toList()
-            searchResults = SearchResults()
-            error = null
-            showSeeds = false
-        }
+    if (showTags && taste != null) {
+        CollectionTagsDialog(taste, onDismiss = { showTags = false })
     }
     if (showKey) {
         var draft by remember { mutableStateOf("") }
@@ -162,48 +175,6 @@ internal fun RecommendationsPage(
             dismissButton = { TextButton(onClick = { showKey = false }) { Text(stringResource(R.string.dismiss)) } },
         )
     }
-    if (showQueries) {
-        AlertDialog(
-            onDismissRequest = { showQueries = false },
-            title = { Text(stringResource(R.string.recommend_confirm)) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(if (searchKey.isEmpty()) R.string.recommend_browser_note else R.string.recommend_send_note))
-                    queries.forEach { query ->
-                        if (searchKey.isEmpty()) TextButton(onClick = {
-                            showQueries = false
-                            onOpen(NovelRecommendations.browserSearch(query))
-                        }) { Text(query.text) }
-                        else Text(query.text, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            },
-            confirmButton = {
-                if (searchKey.isNotEmpty()) Button(onClick = {
-                    showQueries = false
-                    searchResults = SearchResults()
-                    error = null
-                    pending = scope.launch(start = CoroutineStart.LAZY) {
-                        try {
-                            val hits = queries.map { query -> query to search(searchKey, query) }
-                            searchResults = SearchResults(NovelRecommendations.rank(hits, all, keywords)
-                                .filterNot { candidate -> local.any { it.url == candidate.url } })
-                        } catch (failure: NovelSearchException) {
-                            error = failure.status
-                        } catch (_: IOException) {
-                            error = -1
-                        } catch (_: JSONException) {
-                            error = -1
-                        } finally {
-                            pending = null
-                        }
-                    }
-                    pending?.start()
-                }) { Text(stringResource(R.string.recommend_confirm_search)) }
-            },
-            dismissButton = { TextButton(onClick = { showQueries = false }) { Text(stringResource(R.string.dismiss)) } },
-        )
-    }
 }
 
 private data class SearchResults(val items: List<NovelRecommendation>? = null)
@@ -211,7 +182,7 @@ private data class SearchResults(val items: List<NovelRecommendation>? = null)
 private val searchResultsSaver = listSaver<SearchResults, Any>(
     save = { results ->
         listOf(results.items != null) + results.items.orEmpty().flatMap { hit ->
-            listOf(hit.title, hit.url, hit.description, ArrayList(hit.seeds))
+            listOf(hit.title, hit.url, hit.description, ArrayList(hit.tags))
         }
     },
     restore = { rows ->
@@ -223,28 +194,21 @@ private val searchResultsSaver = listSaver<SearchResults, Any>(
 )
 
 @Composable
-private fun SeedPicker(bookmarks: List<Bookmark>, selection: Set<String>, onDismiss: () -> Unit, onSave: (Set<String>) -> Unit) {
-    var draft by remember { mutableStateOf(selection) }
-    var filter by remember { mutableStateOf("") }
+private fun CollectionTagsDialog(profile: CollectionTaste, onDismiss: () -> Unit) {
     AlertDialog(onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.recommend_choose)) },
+        title = { Text(stringResource(R.string.recommend_collection_tags)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(filter, { filter = it }, singleLine = true,
-                    label = { Text(stringResource(R.string.recommend_filter)) })
-                LazyColumn(Modifier.heightIn(max = 260.dp)) {
-                    items(bookmarks.filter { it.title.contains(filter, ignoreCase = true) ||
-                        it.displayName?.contains(filter, ignoreCase = true) == true }, key = Bookmark::id) { work ->
-                        val checked = work.id in draft
-                        FilterChip(selected = checked, enabled = checked || draft.size < NovelRecommendations.maxSeeds,
-                            onClick = { draft = if (checked) draft - work.id else draft + work.id },
-                            label = { Text(work.displayName ?: work.title, maxLines = 2, overflow = TextOverflow.Ellipsis) })
+            LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(profile.works, key = { it.bookmark.id }) { work ->
+                    Column {
+                        Text(work.bookmark.displayName ?: work.bookmark.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(work.tags.joinToString(" · ").ifEmpty { stringResource(R.string.recommend_untagged) },
+                            style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
         },
-        confirmButton = { Button(onClick = { onSave(draft) }) { Text(stringResource(R.string.folder_save)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss)) } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss)) } },
     )
 }
 
@@ -255,7 +219,7 @@ private fun RecommendationCard(result: NovelRecommendation, onOpen: (String) -> 
             Text(result.title, style = MaterialTheme.typography.titleMedium)
             Text(result.url.toUri().host.orEmpty(), style = MaterialTheme.typography.labelMedium)
             result.series?.let { Text(stringResource(R.string.recommend_series_reason, it)) }
-                ?: Text(stringResource(R.string.recommend_query_reason, result.seeds.joinToString("、")))
+                ?: Text(stringResource(R.string.recommend_query_reason, result.tags.joinToString("、")))
             if (result.description.isNotBlank()) {
                 Text(result.description, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }

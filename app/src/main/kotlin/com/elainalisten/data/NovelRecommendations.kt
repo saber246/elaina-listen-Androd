@@ -18,50 +18,42 @@ internal data class NovelRecommendation(
     val title: String,
     val url: String,
     val description: String = "",
-    val seeds: List<String>,
+    val tags: List<String>,
     val series: String? = null,
 )
 
-internal data class NovelQuery(val seed: String, val text: String)
+internal data class NovelQuery(val tag: String, val text: String)
 
 internal object NovelRecommendations {
-    const val maxSeeds = 3
     private val trackingParameters = setOf("fbclid", "gclid", "yclid", "ref")
     private val novelClues = listOf("小说", "小說", "小説", "同人文", "连载", "連載", "书评", "書評", "fiction", "novel")
     private val readerTitleSuffix = Regex("""\s*(?:最新章节|最新章節|在线阅读|在線閱讀|全文阅读|全文閱讀|免费阅读|免費閱讀).*""")
 
-    fun queries(seeds: List<Bookmark>, keywords: String): List<NovelQuery> {
-        val preference = queryText(keywords, 80)
-        return seeds.take(maxSeeds).mapNotNull { bookmark ->
-            val title = queryText(bookmark.title, 90)
-            if (title.isEmpty()) null else NovelQuery(title,
-                listOf("\"$title\"", "类似 小说 推荐", preference).filter(String::isNotBlank).joinToString(" "))
-        }.distinctBy(NovelQuery::text)
-    }
+    fun queries(profile: CollectionTaste): List<NovelQuery> =
+        profile.popularTags.take(3).map { NovelQuery(it, "$it 小说 推荐") }
 
     fun local(
-        seeds: List<Bookmark>,
         bookmarks: List<Bookmark>,
         catalogs: Map<String, PixivCatalog>,
     ): List<NovelRecommendation> {
         val saved = savedLinks(bookmarks)
         val recommendations = linkedMapOf<String, NovelRecommendation>()
-        for (seed in seeds.take(maxSeeds)) {
-            val id = PixivNovel.novelId(seed.url) ?: continue
-            val series = seed.pixivSeries()
+        val visitedCatalogs = mutableSetOf<String>()
+        for (bookmark in bookmarks.filterNot(Bookmark::isWebsite)) {
+            val id = PixivNovel.novelId(bookmark.url) ?: continue
+            val series = bookmark.pixivSeries()
             val catalog = series?.let { catalogs[it.id] } ?: catalogs.values.firstOrNull { entry ->
                 entry.entries.any { it.id == id }
-            }
-            val name = catalog?.title?.ifBlank { null } ?: series?.title?.ifBlank { null } ?: continue
-            val later = catalog?.entries.orEmpty().filter { it.available && it.id != id }.sortedBy { it.number }
-            for (entry in later) {
+            } ?: continue
+            if (!visitedCatalogs.add(catalog.id)) continue
+            val name = catalog.title.ifBlank { series?.title.orEmpty() }
+            if (name.isBlank()) continue
+            for (entry in catalog.entries.filter { it.available }.sortedBy { it.number }) {
                 val url = PixivNovel.url(entry.id)
                 val key = identity(url)
                 if (key in saved) continue
-                val previous = recommendations[key]
-                recommendations[key] = NovelRecommendation(
-                    entry.title, url, seeds = (previous?.seeds.orEmpty() + seed.title).distinct(), series = name,
-                )
+                recommendations.putIfAbsent(key, NovelRecommendation(entry.title, url, tags = emptyList(), series = name))
+                if (recommendations.size == 12) return recommendations.values.toList()
             }
         }
         return recommendations.values.take(12)
@@ -70,13 +62,12 @@ internal object NovelRecommendations {
     fun rank(
         results: List<Pair<NovelQuery, List<NovelRecommendation>>>,
         bookmarks: List<Bookmark>,
-        keywords: String,
+        profile: CollectionTaste,
     ): List<NovelRecommendation> {
         val saved = savedLinks(bookmarks)
         val savedTitles = bookmarks.filterNot(Bookmark::isWebsite).map { titleKey(it.title) }
             .filter { it.length >= 2 }.toSet()
         val candidates = linkedMapOf<String, NovelRecommendation>()
-        val keywordTerms = queryText(keywords, 80).split(Regex("[ ,，、]+")).filter(String::isNotEmpty)
         for ((query, hits) in results) {
             for (hit in hits) {
                 if (!WebAddress.isAllowed(hit.url)) continue
@@ -86,18 +77,20 @@ internal object NovelRecommendations {
                 if (key in saved || title in savedTitles || title.isEmpty()) continue
                 if (PixivNovel.novelId(hit.url) == null && novelClues.none { evidence.contains(it, ignoreCase = true) }) continue
                 val previous = candidates[key]
-                val reasons = (previous?.seeds.orEmpty() + query.seed).distinct()
-                candidates[key] = (previous ?: hit).copy(seeds = reasons)
+                val reasons = (previous?.tags.orEmpty() + query.tag).distinct()
+                candidates[key] = (previous ?: hit).copy(tags = reasons)
             }
         }
         return candidates.values.sortedWith(
-            compareByDescending<NovelRecommendation> { it.seeds.size }.thenByDescending { result ->
-                keywordTerms.count { (result.title + result.description).contains(it, ignoreCase = true) }
+            compareByDescending<NovelRecommendation> { result -> result.tags.sumOf { profile.tagCounts[it] ?: 0 } }
+                .thenByDescending { result ->
+                result.tags.count { (result.title + result.description).contains(it) }
             },
         ).distinctBy { titleKey(it.title) }.take(24)
     }
 
-    fun browserSearch(query: NovelQuery): String = "https://search.brave.com/search?q=" + encode(query.text)
+    fun browserSearch(queries: List<NovelQuery>): String =
+        "https://search.brave.com/search?q=" + encode(queries.joinToString(" OR ") { it.text })
 
     private fun savedLinks(bookmarks: List<Bookmark>): Set<String> =
         bookmarks.mapNotNull(Bookmark::url).filter(WebAddress::isAllowed).map(::identity).toSet()
@@ -119,8 +112,6 @@ internal object NovelRecommendations {
             .replace(readerTitleSuffix, "").ifBlank { title }
         return mainTitle.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
     }
-
-    private fun queryText(text: String, limit: Int): String = text.replace(Regex("[\"“”\\p{Cntrl}]"), " ").trim().take(limit)
 
     internal fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 }
