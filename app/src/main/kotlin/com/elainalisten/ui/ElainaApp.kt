@@ -101,6 +101,7 @@ internal fun ElainaApp(
     var savedArticleId by rememberSaveable { mutableStateOf<String?>(null) }
     var downloadedArticleId by rememberSaveable { mutableStateOf<String?>(null) }
     var downloadRequest by remember { mutableStateOf<ReadableArticle?>(null) }
+    var novelSearchKey by remember { mutableStateOf("") }
     var importSeriesId by rememberSaveable { mutableStateOf<String?>(null) }
     var joiningSeries by remember { mutableStateOf(emptySet<String>()) }
     val catalogs by reading.catalogs.collectAsStateWithLifecycle()
@@ -304,7 +305,8 @@ internal fun ElainaApp(
                         } else Text(stringResource(destination.title), fontWeight = FontWeight.SemiBold)
                     },
                     navigationIcon = {
-                        if (!isTopLevel) {
+                        if (!isTopLevel || (destination == Destination.Browser &&
+                                navController.previousBackStackEntry?.destination?.route == Destination.Recommendations.route)) {
                             IconButton(onClick = { navController.popBackStack() }) {
                                 Icon(
                                     painterResource(R.drawable.ic_back),
@@ -392,6 +394,7 @@ internal fun ElainaApp(
                     onBookmarks = { open(Destination.Bookmarks) },
                     onQueue = { open(Destination.Queue) },
                     onDownloads = { open(Destination.Downloads) },
+                    onRecommendations = { open(Destination.Recommendations) },
                     onOpenBrowser = { select(Destination.Browser) },
                     onPaste = { showInput(HomeInputMode.Text) },
                     onResume = {
@@ -497,6 +500,11 @@ internal fun ElainaApp(
                         }
                     })
                 }
+            }
+            composable(Destination.Recommendations.route) {
+                RecommendationsPage(bookmarksByWork.values, catalogs, novelSearchKey,
+                    onSaveKey = { novelSearchKey = it },
+                    onOpen = { url -> if (tabs.current.open(url)) open(Destination.Browser) })
             }
             composable(Destination.ReadingArticle.route) {
                 val state by reading.state.collectAsStateWithLifecycle()

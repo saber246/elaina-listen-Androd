@@ -17,6 +17,7 @@ internal enum class Destination(
     Player("player", R.string.nav_player, R.drawable.ic_player),
     Queue("queue", R.string.nav_queue, R.drawable.ic_queue),
     Downloads("downloads", R.string.nav_downloads, R.drawable.ic_download),
+    Recommendations("recommendations", R.string.nav_recommendations, R.drawable.ic_star),
     DownloadArticle("download-article", R.string.read_original, R.drawable.ic_article),
     Bookmarks("bookmarks", R.string.nav_bookmarks, R.drawable.ic_bookmark),
     Voices("voices", R.string.nav_voices, R.drawable.ic_headphones),
