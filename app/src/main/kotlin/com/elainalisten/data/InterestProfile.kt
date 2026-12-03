@@ -1,0 +1,80 @@
+package com.elainalisten.data
+
+import java.text.Normalizer
+import java.util.Locale
+import kotlin.math.pow
+
+internal const val dayMs = 86_400_000L
+
+internal object InterestProfile {
+    private val equivalents = listOf(
+        listOf("悬疑", "懸疑", "谜案", "謎案", "密室"),
+        listOf("推理", "侦探", "偵探", "破案", "凶手"),
+        listOf("科幻", "科学幻想", "科學幻想", "星际", "星際", "宇宙飞船", "空间站"),
+        listOf("奇幻", "幻想", "魔法", "魔女", "异世界", "異世界", "ファンタジー"),
+        listOf("仙侠", "仙俠", "修仙", "修真", "渡劫", "灵根"),
+        listOf("武侠", "武俠", "侠客", "俠客", "武林", "剑谱"),
+        listOf("言情", "恋爱", "戀愛", "恋愛", "爱情", "愛情", "暗恋", "告白"),
+        listOf("历史", "歷史", "架空历史", "朝堂"),
+        listOf("校园", "校園", "学園", "教室", "班主任"),
+        listOf("职场", "職場", "职员", "实习生"),
+        listOf("末世", "丧尸", "末日", "废土"),
+        listOf("恐怖", "灵异", "靈異", "怨灵", "鬼魂"),
+        listOf("穿越", "时间旅行", "时空穿梭"),
+        listOf("重生", "重活一世", "回到过去"),
+        listOf("同人", "二次创作", "二次創作", "同人文"),
+        listOf("长篇", "長篇"), listOf("中篇"), listOf("短篇"),
+    )
+    private val aliases = equivalents.flatMap { group -> group.map { it to group.first() } }.toMap()
+    private val separators = Regex("[\\s\\p{Z}\\p{Cc}]+")
+    private val words = Regex("[a-zA-Z][a-zA-Z0-9-]{3,}")
+    private val stopWords = setOf("that", "this", "they", "their", "what", "when", "with", "were",
+        "have", "will", "from", "then", "there", "would", "could", "about", "your", "just", "into", "said", "some")
+
+    fun normalize(tag: String): String = Normalizer.normalize(tag, Normalizer.Form.NFKC)
+        .lowercase(Locale.ROOT).replace(separators, "").trim('#').take(60).let { aliases[it] ?: it }
+
+    fun clean(tags: Iterable<String>): List<String> =
+        tags.map(::normalize).filter(String::isNotBlank).distinct().take(8)
+
+    fun synonyms(tag: String): List<String> = equivalents.firstOrNull { it.first() == tag }?.drop(1).orEmpty()
+
+    fun derive(title: String, text: String = ""): List<String> {
+        val headline = title.lowercase(Locale.ROOT)
+        val sample = text.take(20_000).lowercase(Locale.ROOT)
+        val titleTags = equivalents.filter { group -> group.any(headline::contains) }.map { it.first() }
+        val topics = equivalents.mapNotNull { group ->
+            val count = group.sumOf { term ->
+                generateSequence(sample.indexOf(term).takeIf { it >= 0 }) { offset ->
+                    sample.indexOf(term, offset + term.length).takeIf { it >= 0 }
+                }.count()
+            }
+            if (count >= 2) group.first() to count else null
+        }
+        val repeated = words.findAll(sample).map { it.value }.filterNot(stopWords::contains)
+            .groupingBy { it }.eachCount().filterValues { it >= 3 }.toList()
+        return clean(titleTags + (topics + repeated).sortedWith(
+            compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first }).map { it.first })
+    }
+
+    data class Seed(val tags: List<String>, val completed: Boolean, val heard: Boolean, val queued: Boolean, val updated: Long)
+
+    fun calculate(seeds: List<Seed>, stored: List<InterestTag>, now: Long): List<InterestTag> {
+        val scores = mutableMapOf<String, Double>()
+        seeds.forEach { seed ->
+            val weight = (1.0 + (if (seed.completed) .5 else 0.0) + (if (seed.heard) .3 else 0.0) +
+                (if (seed.queued) .2 else 0.0)) * .5.pow((now - seed.updated).coerceAtLeast(0) / (180.0 * dayMs))
+            seed.tags.distinct().forEach { tag -> scores[tag] = scores.getOrDefault(tag, 0.0) + weight }
+        }
+        val previous = stored.associateBy { it.tag }
+        val maximum = scores.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
+        val rows = (scores.keys + previous.keys).map { tag ->
+            val row = previous[tag] ?: InterestTag(tag, 0.0)
+            if (row.manual) row else row.copy(
+                weight = ((scores[tag] ?: 0.0) / maximum + row.adjustment).coerceIn(0.0, 1.0))
+        }
+        val leaders = rows.filter { !it.deleted && !it.blocked && it.weight >= .15 }
+            .sortedWith(compareByDescending<InterestTag> { it.weight }.thenBy { it.tag }).take(20)
+        return (leaders + rows.filter { it.manual || it.blocked || it.deleted || it.adjustment != 0.0 }).distinctBy { it.tag }
+    }
+}

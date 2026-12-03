@@ -18,6 +18,9 @@ internal data class ReadableArticle(
     val incomplete: Boolean = false,
     val pixivFull: Boolean = false,
     val paginationSnapshotHash: String? = null,
+    val officialTags: List<String> = emptyList(),
+    val authorId: String? = null,
+    val authorName: String? = null,
 ) {
     val characterCount: Int get() = chapters.sumOf { chapter ->
         chapter.paragraphs.sumOf { it.codePointCount(0, it.length) }

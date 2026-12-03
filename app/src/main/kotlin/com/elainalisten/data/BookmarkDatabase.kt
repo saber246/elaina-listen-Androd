@@ -85,6 +85,9 @@ internal data class Bookmark(
                 stored.put("series", JSONObject().put("id", series.id).put("title", series.title)
                     .put("next", series.nextNovelId).put("number", series.number))
             }
+            if (article.officialTags.isNotEmpty()) stored.put("officialTags", JSONArray(article.officialTags))
+            article.authorId?.let { stored.put("authorId", it) }
+            article.authorName?.let { stored.put("authorName", it) }
             if (article.incomplete) stored.put("incomplete", true)
             if (article.pixivFull) stored.put("pixivFull", true)
             article.paginationSnapshotHash?.let { stored.put("pageHash", it) }
@@ -105,7 +108,11 @@ internal data class Bookmark(
             }
             return ReadableArticle(title, url, chapters, saved.optString("next").takeIf(String::isNotBlank),
                 page, decodeSeries(saved), saved.optBoolean("incomplete"), saved.optBoolean("pixivFull"),
-                saved.optString("pageHash").takeIf(String::isNotBlank))
+                saved.optString("pageHash").takeIf(String::isNotBlank),
+                saved.optJSONArray("officialTags")?.let { tags ->
+                    List(tags.length()) { tags.optString(it) }.filter(String::isNotBlank)
+                }.orEmpty(), saved.optString("authorId").takeIf(String::isNotBlank),
+                saved.optString("authorName").takeIf(String::isNotBlank))
         }
 
         private fun decodeSeries(saved: JSONObject): PixivSeries? = saved.optJSONObject("series")?.let {
@@ -221,17 +228,23 @@ internal interface BookmarkDao {
 
 internal data class BookmarkKey(val id: String, val url: String?)
 
+private const val coverSchemaVersion = 8
+private const val recommendationSchemaVersion = coverSchemaVersion + 1
+
 @Database(entities = [Bookmark::class, BookmarkFolder::class, ReadingResume::class, QueueEntry::class, QueueCursor::class,
-    StoredPixivCatalog::class], version = 8,
+    StoredPixivCatalog::class, WorkTags::class, InterestTag::class, Recommendation::class],
+    version = recommendationSchemaVersion,
     exportSchema = true, autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8),
+        AutoMigration(from = coverSchemaVersion, to = recommendationSchemaVersion),
     ])
 internal abstract class BookmarkDatabase : RoomDatabase() {
     abstract fun bookmarks(): BookmarkDao
     abstract fun queue(): ListeningQueueDao
     abstract fun pixivCatalogs(): PixivCatalogDao
+    abstract fun recommendations(): RecommendationDao
 
     companion object {
         fun open(context: Context): BookmarkDatabase =

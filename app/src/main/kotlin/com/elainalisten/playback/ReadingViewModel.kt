@@ -32,6 +32,7 @@ import com.elainalisten.data.LibraryCover
 import com.elainalisten.data.PixivCatalog
 import com.elainalisten.data.BookmarkFolder
 import com.elainalisten.data.QueueEntry
+import com.elainalisten.data.RecommendationLibrary
 import com.elainalisten.data.ReadingResume
 import com.elainalisten.data.fetchOpenGraphCover
 import com.elainalisten.tts.AppSpeech
@@ -111,6 +112,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
     private val browser get() = (application as ElainaApplication).browser
     val downloads get() = (application as ElainaApplication).downloads
     private val database = BookmarkDatabase.open(application)
+    val recommendationLibrary = RecommendationLibrary(database)
     private val bookmarkDao = database.bookmarks()
     private val queueDao = database.queue()
     private val catalogDao = database.pixivCatalogs()

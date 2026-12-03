@@ -1,0 +1,32 @@
+package com.elainalisten.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class InterestProfileTest {
+    @Test
+    fun normalizationPriorityAndEmptyManualOverride() {
+        assertEquals(listOf("言情", "sf"), InterestProfile.clean(listOf(" 戀 愛 ", "ＳＦ", "sf")))
+        assertEquals(listOf("奇幻", "科幻"), WorkTags("work", "奇幻", "科幻").tags())
+        assertEquals(emptyList<String>(), WorkTags("work", "奇幻", "科幻", "").tags())
+        assertTrue("悬疑" in InterestProfile.derive("雨夜", "谜案终于破解。密室开门了。"))
+    }
+
+    @Test
+    fun allWorksContributeAndActivityAndHalfLifeChangeTheirWeights() {
+        val now = 400 * dayMs
+        val current = InterestProfile.Seed(listOf("奇幻"), true, true, true, now)
+        val old = InterestProfile.Seed(listOf("科幻"), false, false, false, now - 180 * dayMs)
+        val rows = InterestProfile.calculate(listOf(current, old), emptyList(), now).associateBy { it.tag }
+        assertEquals(1.0, rows.getValue("奇幻").weight, 0.0001)
+        assertEquals(.25, rows.getValue("科幻").weight, 0.0001)
+        val manual = InterestTag("奇幻", .4, manual = true)
+        val removed = InterestTag("科幻", 0.0, deleted = true)
+        val revised = InterestProfile.calculate(listOf(current, old), listOf(manual, removed), now)
+        assertEquals(manual, revised.first { it.tag == "奇幻" })
+        assertTrue(revised.first { it.tag == "科幻" }.deleted)
+        assertFalse(InterestProfile.calculate(emptyList(), emptyList(), now).isNotEmpty())
+    }
+}
