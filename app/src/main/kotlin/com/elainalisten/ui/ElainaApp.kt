@@ -30,6 +30,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -72,9 +73,11 @@ import com.elainalisten.ui.theme.AppearancePreferences
 import com.elainalisten.ui.theme.themeGold
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private enum class HomeInputMode { AddressOrText, Text }
 private data class HomeWebReading(val tab: BrowserSession, val navigationVersion: Long)
@@ -112,7 +115,15 @@ internal fun ElainaApp(
         allBookmarks.filterNot(Bookmark::isWebsite).associateBy { Bookmark.workKey(it.id, it.url) }
     }
     val savedWorks = bookmarksByWork.keys
-    val queuedWorks = remember(allQueue) { allQueue.mapTo(mutableSetOf()) { Bookmark.workKey(it.id, it.sourceUrl) } }
+    val queueByWork = remember(allQueue) { allQueue.associateBy { Bookmark.workKey(it.id, it.sourceUrl) } }
+    val queuedWorks = queueByWork.keys
+    var pendingRemoval by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    pendingRemoval?.let { (title, remove) ->
+        ConfirmRemoval(R.string.bookmarks_remove, title, onDismiss = { pendingRemoval = null }) {
+            pendingRemoval = null
+            remove()
+        }
+    }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val destination = Destination.entries.firstOrNull {
         it.route == backStackEntry?.destination?.route
@@ -170,20 +181,25 @@ internal fun ElainaApp(
             homeWebReading = null
             return@LaunchedEffect
         }
-        val extracted = request.tab.extractArticle(resources.getString(R.string.article_title))
+        val extracted = withTimeoutOrNull(20_000) {
+            request.tab.extractArticle(resources.getString(R.string.article_title))
+        }
         if (request.tab.manualNavigationVersion != request.navigationVersion || page.revision != request.tab.state.revision ||
             request.tab.homeVisible) {
             homeWebReading = null
             return@LaunchedEffect
         }
         homeWebReading = null
-        val article = extracted.article?.takeUnless { it.incomplete }
+        val article = extracted?.article?.takeUnless { it.incomplete }
         if (article != null) {
             reading.playArticle(article)
             select(Destination.Player)
         } else scope.launch {
-            snackbar.showSnackbar(resources.getString(if (extracted.pixivFailed) R.string.pixiv_extract_failed
-                else R.string.browser_extract_failed))
+            snackbar.showSnackbar(resources.getString(when {
+                extracted == null -> R.string.browser_extract_timeout
+                extracted.pixivFailed -> R.string.pixiv_extract_failed
+                else -> R.string.browser_extract_failed
+            }))
         }
     }
 
@@ -212,7 +228,15 @@ internal fun ElainaApp(
         scope.launch {
             val entries = catalogs[id]?.entries.orEmpty()
             val partial = entries.any { "pixiv:${it.id}" in queuedWorks }
-            val count = try { reading.addPixivSeries(id, article) } finally { joiningSeries = joiningSeries - id }
+            val count = try {
+                reading.addPixivSeries(id, article)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            } finally {
+                joiningSeries = joiningSeries - id
+            }
             if (partial && count != null && count > 0) snackbar.showSnackbar(resources.getString(R.string.series_added_missing, count))
             else if (count == 0 && entries.any { "pixiv:${it.id}" !in queuedWorks }) {
                 snackbar.showSnackbar(resources.getString(R.string.series_queue_unavailable))
@@ -237,8 +261,12 @@ internal fun ElainaApp(
     }
 
     @Composable
-    fun libraryActions(article: ReadableArticle? = null, series: PixivSeries? = article?.pixivSeries): ArticleLibraryActions {
-        val work = remember(article) { article?.let { Bookmark.workKey(Bookmark.idFor(it), it.sourceUrl) } }
+    fun libraryActions(
+        article: ReadableArticle? = null,
+        series: PixivSeries? = article?.pixivSeries,
+        currentWork: String? = null,
+    ): ArticleLibraryActions {
+        val work = currentWork ?: remember(article) { article?.let { Bookmark.workKey(Bookmark.idFor(it), it.sourceUrl) } }
         val novel = PixivNovel.novelId(article?.sourceUrl)
         val knownSeries = series ?: novel?.let { id ->
             catalogs.values.firstOrNull { catalog -> catalog.entries.any { it.id == id } }
@@ -246,10 +274,16 @@ internal fun ElainaApp(
         }
         val catalog = knownSeries?.let { catalogs[it.id] }
         val entries = catalog?.entries.orEmpty()
+        val seriesWorks = entries.map { "pixiv:${it.id}" }.toSet()
+        val seriesQueued = seriesWorks.isNotEmpty() && queuedWorks.containsAll(seriesWorks)
+        val seriesSaved = seriesWorks.isNotEmpty() && savedWorks.containsAll(seriesWorks)
         return ArticleLibraryActions(
             queue = article?.takeUnless { it.incomplete }?.let {
                 LibraryAction(R.string.queue_add, R.string.queue_item_added, R.drawable.ic_queue,
-                    { enqueue(it) }, added = work in queuedWorks)
+                    {
+                        val queued = queueByWork[work]
+                        if (queued != null) reading.removeQueueEntry(queued.id) else enqueue(it)
+                    }, added = work in queuedWorks)
             },
             save = article?.takeUnless { it.incomplete }?.let {
                 val bookmark = bookmarksByWork[work]
@@ -257,19 +291,25 @@ internal fun ElainaApp(
                     bookmark != null && (!it.pixivFull || bookmark.hasFullPixiv())
                 }
                 LibraryAction(R.string.bookmarks_save, R.string.bookmarks_saved, R.drawable.ic_bookmark,
-                    { reading.saveBookmark(it) }, added = saved)
+                    {
+                        if (saved && bookmark != null) pendingRemoval = (bookmark.displayName ?: bookmark.title) to {
+                            reading.deleteBookmark(bookmark.id)
+                        } else reading.saveBookmark(it)
+                    }, added = saved)
             },
             seriesQueue = knownSeries?.let {
                 LibraryAction(R.string.queue_add_series, R.string.queue_series_added, R.drawable.ic_queue,
-                    { enqueueSeries(it.id, article) }, added = entries.isNotEmpty() && entries.all { entry ->
-                        "pixiv:${entry.id}" in queuedWorks
-                    }, busy = it.id in joiningSeries)
+                    {
+                        if (seriesQueued) reading.removeQueueWorks(seriesWorks) else enqueueSeries(it.id, article)
+                    }, added = seriesQueued, busy = it.id in joiningSeries)
             },
             seriesSave = knownSeries?.let {
                 LibraryAction(R.string.bookmarks_save_series, R.string.bookmarks_series_added, R.drawable.ic_bookmark,
-                    { saveSeries(it.id, article) }, added = entries.isNotEmpty() && entries.all { entry ->
-                        "pixiv:${entry.id}" in savedWorks
-                    }, busy = it.id in imports)
+                    {
+                        if (seriesSaved) pendingRemoval = (catalog?.title ?: it.title) to {
+                            reading.removeSavedPixivWorks(seriesWorks)
+                        } else saveSeries(it.id, article)
+                    }, added = seriesSaved, busy = it.id in imports)
             },
         )
     }
@@ -463,8 +503,7 @@ internal fun ElainaApp(
                 PlayerPage(reading, onOpenBrowser = { select(Destination.Browser) },
                     onReadOriginal = { open(Destination.ReadingArticle) },
                     onOpenQueue = { open(Destination.Queue) },
-                    queuedWorks = queuedWorks,
-                    onAddQueue = ::enqueue,
+                    libraryActions = { article, work -> libraryActions(article, currentWork = work) },
                     onOpenAzure = { open(Destination.Azure) })
             }
             composable(Destination.Queue.route) {
@@ -527,7 +566,9 @@ internal fun ElainaApp(
                     onOpenOriginal = { bookmark -> savedArticleId = bookmark.id; open(Destination.SavedArticle) },
                     onShowFailures = { importSeriesId = it },
                     onAddQueue = { bookmark ->
-                        scope.launch {
+                        val queued = queueByWork[Bookmark.workKey(bookmark.id, bookmark.url)]
+                        if (queued != null) reading.removeQueueEntry(queued.id)
+                        else scope.launch {
                             val article = withContext(Dispatchers.Default) { runCatching(bookmark::readArticle).getOrNull() }
                             if (article != null) queueFeedback(reading.addToQueue(article))
                             else snackbar.showSnackbar(resources.getString(R.string.queue_failed))
@@ -537,7 +578,10 @@ internal fun ElainaApp(
             composable(Destination.SavedArticle.route) {
                 val bookmarks by reading.bookmarks.collectAsStateWithLifecycle()
                 val saved = bookmarks.firstOrNull { it.id == savedArticleId && !it.isWebsite }
-                val article = remember(saved?.id, saved?.article) { saved?.let { runCatching(it::readArticle).getOrNull() } }
+                var lastSaved by remember(savedArticleId) { mutableStateOf(saved) }
+                SideEffect { if (saved != null) lastSaved = saved }
+                val record = saved ?: lastSaved
+                val article = remember(record?.id, record?.article) { record?.let { runCatching(it::readArticle).getOrNull() } }
                 article?.let { content ->
                     val state by reading.state.collectAsStateWithLifecycle()
                     val active = state.takeIf { it.article == content }

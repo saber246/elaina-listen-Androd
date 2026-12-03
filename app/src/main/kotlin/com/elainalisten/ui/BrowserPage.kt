@@ -76,6 +76,8 @@ import com.elainalisten.data.Bookmark
 import com.elainalisten.browser.WebAddress
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -139,6 +141,12 @@ internal fun BrowserPage(
     var readError by remember { mutableStateOf<Int?>(null) }
     var partialPixiv by remember { mutableStateOf<ReadableArticle?>(null) }
     var showManual by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.revision, state.loading) {
+        if (state.loading) {
+            delay(25_000)
+            browser.expirePageLoad(state.revision)
+        }
+    }
     LaunchedEffect(state.revision) {
         readError = null
         partialPixiv = null
@@ -160,7 +168,7 @@ internal fun BrowserPage(
                 scope.launch {
                     try {
                         val position = try {
-                            browser.locateReadingStart(anchor, genericTitle)
+                            withTimeoutOrNull(20_000) { browser.locateReadingStart(anchor, genericTitle) }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
@@ -205,9 +213,10 @@ internal fun BrowserPage(
         val revision = browser.state.revision
         scope.launch {
             try {
-                val extraction = browser.extractArticle(genericTitle)
+                val extraction = withTimeoutOrNull(20_000) { browser.extractArticle(genericTitle) }
                 if (revision == browser.state.revision) {
                     when {
+                        extraction == null -> readError = R.string.browser_extract_timeout
                         extraction.pixivFailed -> {
                             readError = R.string.pixiv_extract_failed
                             partialPixiv = extraction.article
@@ -249,13 +258,18 @@ internal fun BrowserPage(
                     }
                 }
                 TextButton(
-                    onClick = { extract() },
-                    enabled = !extracting && !state.loading && state.url.isNotEmpty() && state.error == null,
-                ) { Text(stringResource(if (extracting) R.string.browser_extracting else R.string.browser_extract)) }
+                    onClick = { if (state.error != null) browser.reload() else extract() },
+                    enabled = !extracting && !state.loading && state.url.isNotEmpty() && !browser.homeVisible,
+                    modifier = Modifier.testTag("browser-extract"),
+                ) { Text(stringResource(if (state.error != null) R.string.browser_reload else R.string.browser_extract)) }
                 TextButton(onClick = { showManual = true }) { Text(stringResource(R.string.browser_paste)) }
                 TextButton(onClick = {
                     val address = browser.state.url.substringBefore('#')
                     val title = browser.currentTitle.takeIf { !browser.state.loading && browser.state.error == null }
+                    if (!browser.homeVisible && websiteSaved) {
+                        onRemoveWebsite(Bookmark.websiteId(address))
+                        return@TextButton
+                    }
                     val icon = browser.currentIcon
                     scope.launch {
                         val message = if (browser.homeVisible || !WebAddress.isAllowed(address)) noUrl else {
@@ -274,6 +288,15 @@ internal fun BrowserPage(
                     Text(stringResource(if (!browser.homeVisible && websiteSaved) R.string.website_saved else R.string.website_save))
                 }
             }
+            val extractHint = when {
+                extracting -> R.string.browser_extracting
+                state.loading -> R.string.browser_extract_wait_page
+                browser.homeVisible || state.url.isEmpty() -> R.string.browser_extract_open_page
+                state.error != null -> R.string.browser_extract_reload_page
+                else -> null
+            }
+            extractHint?.let { Text(stringResource(it), Modifier.padding(horizontal = 12.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         if (state.loading) {
             LinearProgressIndicator(progress = { state.progress / 100f }, modifier = Modifier.fillMaxWidth())

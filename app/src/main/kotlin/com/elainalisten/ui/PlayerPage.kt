@@ -35,12 +35,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -72,8 +70,7 @@ internal fun PlayerPage(
     onOpenBrowser: () -> Unit,
     onReadOriginal: () -> Unit,
     onOpenQueue: () -> Unit,
-    queuedWorks: Set<String>,
-    onAddQueue: (ReadableArticle) -> Unit,
+    libraryActions: @Composable (ReadableArticle, String) -> ArticleLibraryActions,
     onOpenAzure: () -> Unit,
 ) {
     val state by reading.state.collectAsStateWithLifecycle()
@@ -106,9 +103,6 @@ internal fun PlayerPage(
     }
     val cover = storedCover ?: preview?.takeIf { it.first == source }?.second
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val hasFullText = remember(saved?.article, article.pixivFull) {
-        saved != null && (!article.pixivFull || saved.hasFullPixiv())
-    }
     var chaptersOpen by rememberSaveable(state.bookmarkId) { mutableStateOf(false) }
     val chapter = article.chapters[state.chapterIndex]
     val primary = when (state.problem) {
@@ -154,12 +148,11 @@ internal fun PlayerPage(
                     if (article.incomplete) {
                         Text(stringResource(R.string.pixiv_partial), color = MaterialTheme.colorScheme.error)
                     } else {
-                        PlayerActions(
-                            saved = hasFullText,
-                            queued = work in queuedWorks,
-                            onSave = { reading.saveBookmark(article) },
-                            onAddQueue = { onAddQueue(article) },
-                        )
+                        val actions = libraryActions(article, work)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            listOfNotNull(actions.save, actions.queue, actions.seriesSave, actions.seriesQueue)
+                                .forEach { LibraryActionButton(it, primary = it == actions.queue) }
+                        }
                     }
                     PlaybackOptions(state, chapter, reading, onChapters = { chaptersOpen = true })
                 }
@@ -258,33 +251,6 @@ private fun EstimateCard(state: ReadingState) {
 }
 
 @Composable
-private fun PlayerActions(saved: Boolean, queued: Boolean, onSave: () -> Unit, onAddQueue: () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val paired = maxWidth >= 300.dp && LocalDensity.current.fontScale < 1.35f
-        FlowRow(
-            Modifier.fillMaxWidth(),
-            maxItemsInEachRow = if (paired) 2 else 1,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedButton(onClick = onSave, enabled = !saved, shape = RoundedCornerShape(16.dp),
-                colors = themedOutlinedButtonColors(),
-                modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
-                Icon(painterResource(if (saved) R.drawable.ic_check else R.drawable.ic_bookmark), null,
-                    Modifier.padding(end = 4.dp).size(20.dp))
-                Text(stringResource(if (saved) R.string.bookmarks_saved else R.string.bookmarks_save))
-            }
-            Button(onClick = onAddQueue, enabled = !queued, shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
-                Icon(painterResource(if (queued) R.drawable.ic_check else R.drawable.ic_queue), null,
-                    Modifier.padding(end = 4.dp).size(20.dp))
-                Text(stringResource(if (queued) R.string.queue_item_added else R.string.queue_add))
-            }
-        }
-    }
-}
-
-@Composable
 private fun PlaybackOptions(state: ReadingState, chapter: Chapter, reading: ReadingViewModel, onChapters: () -> Unit) {
     val muted by reading.muted.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
@@ -303,16 +269,17 @@ private fun PlaybackOptions(state: ReadingState, chapter: Chapter, reading: Read
             Text(stringResource(R.string.player_position, state.paragraphIndex + 1),
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(enabled = state.readyParts > 0, onClick = { reading.seekBy(-30_000) }) {
+                TextButton(enabled = state.readyDurationMs > 0, onClick = { reading.seekBy(-30_000) }) {
                     Text(stringResource(R.string.player_rewind_30))
                 }
-                TextButton(enabled = state.readyParts > 0, onClick = { reading.seekBy(30_000) }) {
+                TextButton(enabled = state.readyDurationMs > 0, onClick = { reading.seekBy(30_000) }) {
                     Text(stringResource(R.string.player_forward_30))
                 }
                 TextButton(onClick = reading::toggleMuted) {
                     Text(stringResource(if (muted) R.string.playback_unmute else R.string.playback_mute))
                 }
             }
+            SeekUnavailableHint(state)
             HorizontalDivider(color = colors.outlineVariant)
             val speedDescription = stringResource(R.string.player_speed_description)
             Text(stringResource(R.string.player_speed, state.speed), style = MaterialTheme.typography.titleMedium)

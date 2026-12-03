@@ -85,6 +85,7 @@ internal fun PlaybackDock(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 PlaybackProgress(state, onSeek)
+                SeekUnavailableHint(state)
                 val action = when (state.problem) {
                     ReadingProblem.NextPage, ReadingProblem.PixivSeries -> R.string.home_browse_action
                     ReadingProblem.Queue -> R.string.nav_queue
@@ -141,6 +142,18 @@ private fun SkipControl(enabled: Boolean, forward: Boolean, onClick: () -> Unit)
         }
         Text(label, style = MaterialTheme.typography.labelSmall, color = iconColor)
     }
+}
+
+@Composable
+internal fun SeekUnavailableHint(state: ReadingState) {
+    if (state.readyDurationMs > 0) return
+    val reason = when {
+        state.problem != null -> R.string.player_seek_retry_hint
+        state.generating || state.turningPage -> R.string.player_seek_preparing_hint
+        else -> R.string.player_seek_start_hint
+    }
+    Text(stringResource(reason), style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

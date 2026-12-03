@@ -3,9 +3,12 @@ package com.elainalisten
 import android.database.sqlite.SQLiteDatabase
 import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -68,18 +71,38 @@ class WebsiteLibraryTest {
             compose.onNodeWithContentDescription(text(R.string.browser_home)).performClick()
             compose.onNodeWithTag("browser-save-website").performClick()
             compose.onNodeWithText(text(R.string.website_no_url)).assertIsDisplayed()
+            compose.onNodeWithTag("browser-extract").assertIsNotEnabled()
+            compose.onNodeWithText(text(R.string.browser_extract_open_page)).assertIsDisplayed()
             compose.runOnIdle { app.browser.open(url) }
-            compose.waitUntil(timeoutMillis = 25_000) { app.browser.state.error != null }
+            compose.waitUntil(timeoutMillis = 30_000) { app.browser.state.error != null }
+            compose.onNodeWithTag("browser-extract").assertIsEnabled()
+            compose.onNodeWithText(text(R.string.browser_extract_reload_page)).assertIsDisplayed()
             compose.onNodeWithTag("browser-save-website").performClick()
             compose.waitUntil(timeoutMillis = 10_000) { reading.bookmarks.value.any { it.id == id && it.isWebsite } }
             compose.onNodeWithContentDescription(text(R.string.browser_home)).performClick()
             val website = compose.onNodeWithTag("site-$id")
             website.assertIsDisplayed().performClick()
             compose.waitUntil(timeoutMillis = 10_000) { !app.browser.homeVisible && app.browser.state.url == url }
+            compose.onNodeWithTag("browser-save-website").assertIsEnabled().performClick()
+            compose.waitUntil(timeoutMillis = 10_000) { reading.bookmarks.value.none { it.id == id } }
+            val blankUrl = "https://example.test/empty-article"
+            compose.runOnIdle {
+                app.browser.view().loadDataWithBaseURL(blankUrl, "<html><body></body></html>", "text/html", "UTF-8", blankUrl)
+            }
+            compose.waitUntil(timeoutMillis = 10_000) {
+                app.browser.state.url == blankUrl && !app.browser.state.loading && app.browser.state.error == null
+            }
+            compose.onNodeWithTag("browser-extract").performClick()
+            compose.waitUntil(timeoutMillis = 10_000) {
+                compose.onAllNodesWithText(text(R.string.browser_extract_failed)).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(text(R.string.browser_extract_failed)).assertIsDisplayed()
+            compose.onNodeWithTag("browser-extract").assertIsEnabled()
             compose.onNodeWithTag("tab-home").performClick()
             compose.onNodeWithTag("home-bookmarks").performClick()
             website.assertDoesNotExist()
-            compose.onNodeWithText("听书收藏测试").performClick()
+            compose.onNodeWithTag("bookmark-actions-$articleId").performClick()
+            compose.onNodeWithText(text(R.string.read_original)).performClick()
             compose.onNodeWithText("窗外的雨落在屋檐上。").assertIsDisplayed()
         } finally {
             runBlocking {

@@ -34,8 +34,12 @@ internal data class LibraryAction(
     val added: Boolean = false,
     val busy: Boolean = false,
 ) {
-    val enabled get() = !added && !busy
-    val currentLabel get() = if (added) addedLabel else label
+    val enabled get() = !busy
+    val currentLabel get() = when {
+        busy -> R.string.library_action_busy
+        added -> addedLabel
+        else -> label
+    }
 }
 
 internal data class ArticleLibraryActions(

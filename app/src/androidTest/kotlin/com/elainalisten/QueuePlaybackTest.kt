@@ -1,6 +1,8 @@
 package com.elainalisten
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -48,6 +50,9 @@ class QueuePlaybackTest {
             <meta name='meta-preload-data' content='$preload'><article>首篇</article>
             <script>
             window.fetch = async uri => {
+                if (window.slowNovel && !uri.endsWith('/content_titles')) {
+                    await new Promise(resolve => setTimeout(resolve, 2500));
+                }
                 const body = uri.endsWith('/content_titles') ? $catalog : $next;
                 return new Response(JSON.stringify({error: false, body}));
             };
@@ -75,6 +80,19 @@ class QueuePlaybackTest {
                 assertEquals(listOf("系列第一篇", "系列第二篇"), entries.map { it.title })
                 assertTrue(inspect.queue().find(entries.first().id)?.snapshot?.contains("花开了。") == true)
                 assertTrue(inspect.queue().find(entries.last().id)?.snapshot == null)
+            }
+
+            compose.runOnIdle { app.browser.view().evaluateJavascript("window.slowNovel = true", null) }
+            compose.onNodeWithTag("home-queue").performClick()
+            val entry = compose.onNodeWithTag("queue-${Bookmark.idForUrl(PixivNovel.url(nextId))}")
+            entry.performClick()
+            compose.onNodeWithText(activity.getString(R.string.queue_opening)).assertIsDisplayed()
+            entry.assertIsNotEnabled()
+            compose.runOnIdle { reading.playArticle(initial, voice = Voice.AzureXiaoxiao) }
+            compose.onNodeWithText(activity.getString(R.string.queue_failed)).assertIsDisplayed()
+            entry.assertIsEnabled().performClick()
+            compose.waitUntil(timeoutMillis = 15_000) {
+                reading.state.value.queueEntryId == Bookmark.idForUrl(PixivNovel.url(nextId))
             }
         } finally {
             compose.runOnIdle {

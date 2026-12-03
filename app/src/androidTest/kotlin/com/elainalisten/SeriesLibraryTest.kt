@@ -1,6 +1,8 @@
 package com.elainalisten
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
@@ -13,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -62,6 +65,13 @@ class SeriesLibraryTest {
             compose.onNodeWithTag("home-bookmarks").performClick()
             compose.onNodeWithText("1.2 万字").assertIsDisplayed()
             compose.onNodeWithText("example.test · 1.2 万字").assertDoesNotExist()
+            val actions = compose.onNodeWithTag("bookmark-actions-$id")
+            actions.performClick()
+            compose.onNodeWithText(text(R.string.queue_remove)).assertIsEnabled().performClick()
+            compose.waitUntil(timeoutMillis = 10_000) { reader.queue.value.none { it.id == id } }
+            actions.performClick()
+            compose.onNodeWithText(text(R.string.queue_add)).assertIsEnabled().performClick()
+            compose.waitUntil(timeoutMillis = 10_000) { reader.queue.value.any { it.id == id } }
             compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
             compose.onNodeWithTag("home-queue").performClick()
             compose.onNodeWithText("1.2 万字").assertIsDisplayed()
@@ -128,16 +138,16 @@ class SeriesLibraryTest {
             compose.onNodeWithText(text(R.string.series_retry_episode)).performClick()
             awaitText(R.string.bookmarks_series_added)
             assertTrue(appCall { checkNotNull(database.pixivCatalogs().find(series)).decode().failed.isEmpty() })
-            compose.onNodeWithText(text(R.string.bookmarks_series_added)).assertIsNotEnabled()
+            compose.onNodeWithText(text(R.string.bookmarks_series_added)).assertIsEnabled()
             compose.onNodeWithText(text(R.string.queue_add_series)).performClick()
             awaitText(R.string.queue_series_added)
-            compose.onNodeWithText(text(R.string.queue_series_added)).assertIsNotEnabled()
+            compose.onNodeWithText(text(R.string.queue_series_added)).assertIsEnabled()
 
             val episodeUrl = PixivNovel.url(secondId)
             compose.runOnIdle { app.browser.view().loadDataWithBaseURL(episodeUrl, fixture, "text/html", "UTF-8", episodeUrl) }
             compose.waitUntil(timeoutMillis = 15_000) { app.browser.state.url == episodeUrl && !app.browser.state.loading }
             awaitText(R.string.bookmarks_series_added)
-            compose.onNodeWithText(text(R.string.bookmarks_series_added)).assertIsNotEnabled()
+            compose.onNodeWithText(text(R.string.bookmarks_series_added)).assertIsEnabled()
 
             compose.onNodeWithTag("tab-home").performClick()
             compose.onNodeWithTag("home-bookmarks").performClick()
@@ -166,10 +176,23 @@ class SeriesLibraryTest {
             compose.onNodeWithTag("bookmark-actions-$secondKey").performClick()
             compose.onNodeWithText(text(R.string.read_original)).performClick()
             compose.onNodeWithTag("article-actions").assertIsDisplayed()
-            compose.onNodeWithText(text(R.string.queue_item_added)).assertIsNotEnabled()
-            compose.onNodeWithText(text(R.string.bookmarks_saved)).assertIsNotEnabled()
+            compose.onNodeWithText(text(R.string.queue_item_added)).assertIsEnabled()
+            compose.onNodeWithText(text(R.string.bookmarks_saved)).assertIsEnabled()
             compose.onNodeWithTag("article-body").performTouchInput { swipeUp() }
             compose.onNodeWithTag("article-actions").assertIsNotDisplayed()
+
+            compose.onNodeWithTag("article-body").performScrollToIndex(0)
+            compose.onNodeWithText(text(R.string.queue_series_added)).assertIsEnabled().performClick()
+            compose.waitUntil(timeoutMillis = 10_000) {
+                reader.queue.value.none { PixivNovel.novelId(it.sourceUrl) in setOf(firstId, secondId, tenthId) }
+            }
+            compose.onNodeWithText(text(R.string.queue_add_series)).assertIsEnabled()
+            compose.onNodeWithText(text(R.string.bookmarks_series_added)).assertIsEnabled().performClick()
+            compose.onNode(hasText(text(R.string.bookmarks_remove)) and hasClickAction()).performClick()
+            compose.waitUntil(timeoutMillis = 10_000) {
+                reader.bookmarks.value.none { PixivNovel.novelId(it.url) in setOf(firstId, secondId, tenthId) }
+            }
+            compose.onNodeWithText(text(R.string.bookmarks_save_series)).assertIsEnabled()
         } finally {
             appCall {
                 for (id in listOf(firstId, secondId, tenthId)) {

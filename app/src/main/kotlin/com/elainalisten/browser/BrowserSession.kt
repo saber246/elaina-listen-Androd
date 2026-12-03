@@ -175,6 +175,12 @@ internal class BrowserSession(
         }
     }
 
+    fun expirePageLoad(revision: Long) {
+        if (!state.loading || state.revision != revision) return
+        webView?.stopLoading()
+        fail(BrowserError.Network)
+    }
+
     fun reload() {
         val current = webView
         if (current?.url?.let(WebAddress::isAllowed) == true) {

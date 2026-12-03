@@ -54,6 +54,7 @@ import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -1151,13 +1152,44 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         viewModelScope.launch { bookmarkWrite.withLock { queueDao.remove(id) } }
     }
 
+    fun removeQueueWorks(works: Set<String>) {
+        viewModelScope.launch {
+            bookmarkWrite.withLock {
+                val ids = queueDao.ordered().filter { Bookmark.workKey(it.id, it.sourceUrl) in works }.map { it.id }
+                if (active?.queueId in ids) pause()
+                database.withTransaction { ids.forEach { queueDao.remove(it) } }
+            }
+        }
+    }
+
+    fun removeSavedPixivWorks(works: Set<String>) {
+        viewModelScope.launch {
+            bookmarkWrite.withLock {
+                database.withTransaction {
+                    bookmarkDao.pixivKeys().filter { Bookmark.workKey(it.id, it.url) in works }
+                        .forEach { bookmarkDao.delete(it.id) }
+                }
+            }
+        }
+    }
+
     fun playQueued(id: String?, onResult: (Boolean) -> Unit = {}) {
         queueRequest?.cancel()
         pause()
-        queueRequest = viewModelScope.launch {
-            val entry = id ?: resumableQueueId()
-            val success = entry != null && startQueued(entry)
-            onResult(success)
+        queueRequest = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var success = false
+            try {
+                success = withTimeoutOrNull(35_000) {
+                    val entry = id ?: resumableQueueId()
+                    entry != null && startQueued(entry)
+                } == true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Report open failures through the same UI callback as missing works.
+            } finally {
+                onResult(success)
+            }
         }
     }
 

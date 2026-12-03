@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="library_action_busy">正在处理系列…</string>
+    <string name="player_seek_retry_hint">音频未就绪。请重试播放后再跳转。</string>
+    <string name="player_seek_preparing_hint">正在准备音频。第一段就绪后即可跳转。</string>
+    <string name="player_seek_start_hint">开始播放并生成音频后，即可跳转。</string>
+    <string name="browser_extract_wait_page">网页加载完成后即可提取正文。</string>
+    <string name="browser_extract_open_page">打开网页后即可提取正文。</string>
+    <string name="browser_extract_reload_page">网页加载失败。请重新加载后再提取。</string>
+    <string name="browser_extract_timeout">提取正文超时，请重试。</string>
     <string name="cover_refresh">刷新封面</string>
     <string name="queue_actions">听单操作</string>
     <string name="bookmarks_single_section">单篇</string>

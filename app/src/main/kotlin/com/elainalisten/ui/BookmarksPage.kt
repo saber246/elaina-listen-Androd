@@ -308,7 +308,7 @@ private fun BookmarkCard(
             LibraryMenuAction(R.string.cover_refresh, enabled = bookmark.url?.let(WebAddress::isAllowed) == true,
                 onClick = onRefreshCover),
             LibraryMenuAction(R.string.folder_move, onClick = onMove),
-            LibraryMenuAction(if (queued) R.string.queue_item_added else R.string.queue_add, !queued, onQueue),
+            LibraryMenuAction(if (queued) R.string.queue_remove else R.string.queue_add, onClick = onQueue),
             LibraryMenuAction(R.string.bookmark_rename, onClick = onRename),
             LibraryMenuAction(R.string.bookmarks_remove, onClick = onRemove),
         )
@@ -374,7 +374,7 @@ private fun EditFolderDialog(folder: BookmarkFolder?, reading: ReadingViewModel,
 }
 
 @Composable
-private fun ConfirmRemoval(title: Int, message: String, onDismiss: () -> Unit, onRemove: () -> Unit) {
+internal fun ConfirmRemoval(title: Int, message: String, onDismiss: () -> Unit, onRemove: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(title)) },
