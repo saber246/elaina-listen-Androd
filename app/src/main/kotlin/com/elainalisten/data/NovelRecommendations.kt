@@ -1,166 +1,246 @@
 package com.elainalisten.data
 
+import android.content.Context
 import com.elainalisten.article.PixivNovel
+import com.elainalisten.browser.PixivPageReader
+import com.elainalisten.browser.RecommendationHttpError
 import com.elainalisten.browser.WebAddress
+import com.elainalisten.browser.searchEncode
+import com.elainalisten.browser.searchNovelPages
+import com.elainalisten.browser.withPixivSearchSession
 import java.io.IOException
 import java.net.URI
-import java.net.URL
-import java.net.URLEncoder
 import java.util.Locale
-import javax.net.ssl.HttpsURLConnection
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
 import org.json.JSONObject
-import org.jsoup.Jsoup
 
-internal data class NovelRecommendation(
+internal data class NovelCandidate(
     val title: String,
     val url: String,
-    val description: String = "",
     val tags: List<String>,
-    val series: String? = null,
+    val authorId: String? = null,
+    val authorName: String? = null,
+    val seriesId: String? = null,
 )
 
-internal data class NovelQuery(val tag: String, val text: String)
-
-internal object NovelRecommendations {
-    private val trackingParameters = setOf("fbclid", "gclid", "yclid", "ref")
-    private val novelClues = listOf("小说", "小說", "小説", "同人文", "连载", "連載", "书评", "書評", "fiction", "novel")
-    private val readerTitleSuffix = Regex("""\s*(?:最新章节|最新章節|在线阅读|在線閱讀|全文阅读|全文閱讀|免费阅读|免費閱讀).*""")
-
-    fun queries(profile: CollectionTaste): List<NovelQuery> =
-        profile.popularTags.take(3).map { NovelQuery(it, "$it 小说 推荐") }
-
-    fun local(
-        bookmarks: List<Bookmark>,
-        catalogs: Map<String, PixivCatalog>,
-    ): List<NovelRecommendation> {
-        val saved = savedLinks(bookmarks)
-        val recommendations = linkedMapOf<String, NovelRecommendation>()
-        val visitedCatalogs = mutableSetOf<String>()
-        for (bookmark in bookmarks.filterNot(Bookmark::isWebsite)) {
-            val id = PixivNovel.novelId(bookmark.url) ?: continue
-            val series = bookmark.pixivSeries()
-            val catalog = series?.let { catalogs[it.id] } ?: catalogs.values.firstOrNull { entry ->
-                entry.entries.any { it.id == id }
-            } ?: continue
-            if (!visitedCatalogs.add(catalog.id)) continue
-            val name = catalog.title.ifBlank { series?.title.orEmpty() }
-            if (name.isBlank()) continue
-            for (entry in catalog.entries.filter { it.available }.sortedBy { it.number }) {
-                val url = PixivNovel.url(entry.id)
-                val key = identity(url)
-                if (key in saved) continue
-                recommendations.putIfAbsent(key, NovelRecommendation(entry.title, url, tags = emptyList(), series = name))
-                if (recommendations.size == 12) return recommendations.values.toList()
-            }
-        }
-        return recommendations.values.take(12)
-    }
-
-    fun rank(
-        results: List<Pair<NovelQuery, List<NovelRecommendation>>>,
-        bookmarks: List<Bookmark>,
-        profile: CollectionTaste,
-    ): List<NovelRecommendation> {
-        val saved = savedLinks(bookmarks)
-        val savedTitles = bookmarks.filterNot(Bookmark::isWebsite).map { titleKey(it.title) }
-            .filter { it.length >= 2 }.toSet()
-        val candidates = linkedMapOf<String, NovelRecommendation>()
-        for ((query, hits) in results) {
-            for (hit in hits) {
-                if (!WebAddress.isAllowed(hit.url)) continue
-                val key = identity(hit.url)
-                val title = titleKey(hit.title)
-                val evidence = hit.title + " " + hit.description
-                if (key in saved || title in savedTitles || title.isEmpty()) continue
-                if (PixivNovel.novelId(hit.url) == null && novelClues.none { evidence.contains(it, ignoreCase = true) }) continue
-                val previous = candidates[key]
-                val reasons = (previous?.tags.orEmpty() + query.tag).distinct()
-                candidates[key] = (previous ?: hit).copy(tags = reasons)
-            }
-        }
-        return candidates.values.sortedWith(
-            compareByDescending<NovelRecommendation> { result -> result.tags.sumOf { profile.tagCounts[it] ?: 0 } }
-                .thenByDescending { result ->
-                result.tags.count { (result.title + result.description).contains(it) }
-            },
-        ).distinctBy { titleKey(it.title) }.take(24)
-    }
-
-    fun browserSearch(queries: List<NovelQuery>): String =
-        "https://search.brave.com/search?q=" + encode(queries.joinToString(" OR ") { it.text })
-
-    private fun savedLinks(bookmarks: List<Bookmark>): Set<String> =
-        bookmarks.mapNotNull(Bookmark::url).filter(WebAddress::isAllowed).map(::identity).toSet()
-
-    private fun identity(url: String): String {
+internal object RecommendationRank {
+    fun key(url: String): String {
         PixivNovel.novelId(url)?.let { return "pixiv:$it" }
         val uri = URI(url).normalize()
-        val path = uri.rawPath.trimEnd('/')
-        val parameters = uri.rawQuery.orEmpty().split('&').filter { parameter ->
+        val query = uri.rawQuery.orEmpty().split('&').filter { parameter ->
             val name = parameter.substringBefore('=').lowercase(Locale.ROOT)
-            name.isNotEmpty() && name !in trackingParameters && !name.startsWith("utm_")
+            name.isNotBlank() && !name.startsWith("utm_") && name !in setOf("fbclid", "gclid", "ref")
         }.sorted().joinToString("&")
-        return uri.host.lowercase(Locale.ROOT).removePrefix("www.") +
-            (if (uri.port != -1 && uri.port != 443) ":${uri.port}" else "") + path + "?" + parameters
+        val port = uri.port.takeIf { it != -1 && it != 443 }?.let { ":$it" }.orEmpty()
+        return host(url) + port + uri.rawPath.trimEnd('/') + if (query.isEmpty()) "" else "?$query"
     }
 
-    private fun titleKey(title: String): String {
-        val mainTitle = title.substringBefore(" - ").substringBefore(" | ").substringBefore('｜')
-            .replace(readerTitleSuffix, "").ifBlank { title }
-        return mainTitle.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
-    }
+    fun host(url: String): String = URI(url).host.lowercase(Locale.ROOT).removePrefix("www.")
 
-    internal fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
+    fun eligible(tags: List<InterestTag>): List<InterestTag> =
+        tags.filter { !it.deleted && !it.blocked && it.weight >= .15 }
+            .sortedWith(compareByDescending<InterestTag> { it.weight }.thenBy { it.tag }).take(20)
+
+    fun recent(previous: Recommendation, now: Long): Boolean =
+        (previous.status == "DISMISSED" && now - (previous.feedbackAt ?: previous.shownAt) < 90 * dayMs) ||
+            now - previous.shownAt < 30 * dayMs
+
+    fun rank(
+        candidates: List<NovelCandidate>,
+        interests: List<InterestTag>,
+        authors: Set<String>,
+        series: Set<String>,
+        knownHosts: Set<String>,
+        excluded: Set<String>,
+        now: Long,
+        batch: Int,
+    ): List<Recommendation> {
+        val active = eligible(interests)
+        val blocked = interests.filter { it.blocked }.map { it.tag }.toSet()
+        val denominator = active.take(3).sumOf { it.weight }.takeIf { it > 0 } ?: 1.0
+        return candidates.mapNotNull { candidate ->
+            if (!WebAddress.isAllowed(candidate.url) || candidate.title.isBlank()) return@mapNotNull null
+            val key = key(candidate.url)
+            val tags = candidate.tags.map(InterestProfile::normalize).filter(String::isNotBlank).distinct()
+            if (key in excluded || tags.any { it in blocked }) return@mapNotNull null
+            val matches = active.filter { it.tag in tags }
+            val sameAuthor = candidate.authorId in authors
+            val sameSeries = candidate.seriesId in series
+            val source = host(candidate.url)
+            val sourceValue = if (source in knownHosts || PixivNovel.novelId(candidate.url) != null) 10 else 6
+            val score = (60 * (matches.sumOf { it.weight } / denominator).coerceAtMost(1.0) +
+                (if (sameAuthor) 20 else 0) + (if (sameSeries) 10 else 0) + sourceValue).roundToInt()
+            if (score < 30) return@mapNotNull null
+            Recommendation(key, candidate.title, candidate.url, source, tags.packTags(), matches.take(3).map { it.tag }.packTags(),
+                candidate.authorName, sameAuthor, sameSeries, score, shownAt = now, batch = batch)
+        }.sortedWith(compareByDescending<Recommendation> { it.score }.thenBy { it.title })
+            .distinctBy { it.workKey }.take(10)
+    }
 }
 
-internal class NovelSearchException(val status: Int) : IOException()
+internal enum class RecommendationNotice { SignIn, Limited, Incomplete }
 
-internal class BraveNovelSearch(
-    private val connect: (URL) -> HttpsURLConnection = { it.openConnection() as HttpsURLConnection },
+internal class NovelRecommendations(
+    private val context: Context,
+    private val library: RecommendationLibrary,
 ) {
-    suspend fun search(key: String, query: NovelQuery): List<NovelRecommendation> = withContext(Dispatchers.IO) {
-        val url = URL("https://api.search.brave.com/res/v1/web/search?q=${NovelRecommendations.encode(query.text)}" +
-            "&count=12&result_filter=web&text_decorations=false&safesearch=strict")
-        val connection = connect(url)
+    private val session = Mutex()
+    private var previousRequest: Long? = null
+    private var previousWasWeb = false
+
+    suspend fun search(
+        bookmarks: List<Bookmark>,
+        queue: List<QueueRow>,
+        catalogs: Map<String, PixivCatalog>,
+        usedUrls: List<String>,
+        onBatch: (Int, List<Recommendation>) -> Unit,
+        onNotice: (RecommendationNotice) -> Unit,
+    ) = session.withLock {
+        val saved = bookmarks.filterNot { it.isWebsite }
+        if (saved.isEmpty()) return@withLock
+        var works = library.refresh(bookmarks, queue)
+        var interests = library.readInterests()
+        var top = RecommendationRank.eligible(interests)
+        val urls = (bookmarks.mapNotNull { it.url } + queue.mapNotNull { it.sourceUrl }).filter(WebAddress::isAllowed)
+        val hosts = (urls + usedUrls.filter(WebAddress::isAllowed)).map(RecommendationRank::host).toSet()
+        val excluded = urls.map(RecommendationRank::key).toMutableSet()
+        val now = System.currentTimeMillis()
+        excluded += library.history().filter { RecommendationRank.recent(it, now) }.map { it.workKey }
+        val series = saved.mapNotNull { it.pixivSeries()?.id }.toSet()
+        var count = 0
+
+        suspend fun <T> request(web: Boolean, block: suspend () -> T): T? {
+            if (count >= 12) return null
+            val interval = if (web || previousWasWeb) 2_000L else 800L
+            previousRequest?.let { last -> delay((interval - (android.os.SystemClock.elapsedRealtime() - last)).coerceAtLeast(0)) }
+            previousRequest = android.os.SystemClock.elapsedRealtime()
+            previousWasWeb = web
+            count++
+            return try {
+                block()
+            } catch (failure: RecommendationHttpError) {
+                if (failure.status in listOf(202, 429, 503) || (!web && failure.status in listOf(401, 403))) throw failure
+                onNotice(RecommendationNotice.Incomplete)
+                null
+            } catch (_: IOException) {
+                onNotice(RecommendationNotice.Incomplete)
+                null
+            }
+        }
+
+        suspend fun emit(batch: Int, candidates: List<NovelCandidate>) {
+            interests = library.readInterests()
+            val ranked = RecommendationRank.rank(candidates, interests, works.values.mapNotNull { it.authorId }.toSet(),
+                series, hosts, excluded, now, batch)
+            library.publish(ranked)
+            excluded += ranked.map { it.workKey }
+            onBatch(batch, ranked)
+        }
+
         try {
-            connection.connectTimeout = 8_000
-            connection.readTimeout = 10_000
-            connection.instanceFollowRedirects = false
-            connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("X-Subscription-Token", key)
-            val status = connection.responseCode
-            if (status != 200) throw NovelSearchException(status)
-            val response = connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                val body = StringBuilder()
-                val buffer = CharArray(4096)
-                while (true) {
-                    ensureActive()
-                    val count = reader.read(buffer)
-                    if (count < 0) break
-                    if (body.length + count > 256_000) throw IOException("Search response too large")
-                    body.append(buffer, 0, count)
+            withPixivSearchSession(context) { pixiv ->
+                if (pixiv == null) onNotice(RecommendationNotice.SignIn)
+                suspend fun lookup(tags: List<String>, separator: String = " "): List<NovelCandidate> {
+                    if (pixiv == null || tags.isEmpty()) return emptyList()
+                    val word = searchEncode(tags.joinToString(separator))
+                    val result = request(web = false) {
+                        pixiv.response("/ajax/search/novels/$word?word=$word&order=date_d&mode=safe&s_mode=s_tag_full&p=1",
+                            reportStatus = true)
+                    }
+                    return result?.optJSONObject("body")?.optJSONObject("novel")?.optJSONArray("data").toCandidates()
                 }
-                body.toString()
-            }
-            val hits = JSONObject(response).optJSONObject("web")?.optJSONArray("results")
-                ?: return@withContext emptyList()
-            buildList {
-                for (index in 0 until minOf(hits.length(), 12)) {
-                    val row = hits.optJSONObject(index) ?: continue
-                    val address = row.optString("url")
-                    if (!WebAddress.isAllowed(address)) continue
-                    val title = clean(row.optString("title"), 180)
-                    if (title.isEmpty()) continue
-                    add(NovelRecommendation(title, address, clean(row.optString("description"), 360), emptyList()))
+
+                suspend fun refreshMetadata() {
+                    if (pixiv == null) return
+                    for (bookmark in saved.filter { item ->
+                        val key = Bookmark.workKey(item.id, item.url)
+                        PixivNovel.novelId(item.url) != null && works[key]?.authorId == null
+                    }.take(2)) {
+                        val id = PixivNovel.novelId(bookmark.url) ?: continue
+                        val detail = request(web = false) { withTimeoutOrNull(4_000) { pixiv.response("/ajax/novel/$id", reportStatus = true) } }
+                            ?.optJSONObject("body") ?: continue
+                        library.recordMetadata("pixiv:$id", PixivNovel.tags(detail),
+                            PixivNovel.validId(detail.optString("userId")), detail.optString("userName").ifBlank { null })
+                    }
+                    works = library.refresh(bookmarks, queue)
+                    interests = library.readInterests()
+                    top = RecommendationRank.eligible(interests)
                 }
+
+                val hydrateEarly = top.size < 3
+                if (hydrateEarly) refreshMetadata()
+                val first = top.take(3).map { it.tag }
+                val highest = lookup(first)
+                val extra = if (first.size > 1 && highest.size < 10) lookup(first.take(1)) else emptyList()
+                emit(1, highest + extra)
+
+                val related = top.drop(3).take(7).map { it.tag }
+                val topics = related.chunked(4).map { group ->
+                    group.flatMap { listOf(it) + InterestProfile.synonyms(it).take(1) }.distinct()
+                }
+                emit(2, topics.flatMap { lookup(it, " OR ") })
+
+                val same = mutableListOf<NovelCandidate>()
+                if (pixiv != null) {
+                    if (!hydrateEarly) refreshMetadata()
+                    for (author in works.values.mapNotNull { it.authorId }.distinct().take(2)) {
+                        val response = request(web = false) {
+                            pixiv.response("/ajax/user/$author/profile/top", reportStatus = true)
+                        }?.optJSONObject("body")
+                        val items = response?.optJSONArray("novels").toCandidates() +
+                            response?.optJSONObject("novels").toCandidates()
+                        same += items.map { it.copy(authorId = author) }
+                    }
+                }
+                for (id in series) {
+                    val catalog = catalogs[id] ?: continue
+                    same += catalog.entries.filter { it.available }.map {
+                        NovelCandidate(it.title, PixivNovel.url(it.id), InterestProfile.derive(it.title + " " + catalog.title),
+                            seriesId = id)
+                    }
+                }
+                emit(3, same)
+
+                val exploration = top.drop(10).take(2).ifEmpty { top.take(2) }.map { it.tag }
+                val webHits = mutableListOf<NovelCandidate>()
+                if (exploration.isNotEmpty()) {
+                    val query = exploration.joinToString(" OR ") + " 小说"
+                    val sites = hosts.filter { it != "pixiv.net" }.sorted().take(2)
+                    for (term in sites.map { "$query site:$it" } + query) {
+                        val results = request(web = true) { searchNovelPages(term) }.orEmpty()
+                        webHits += results.filter { hit ->
+                            PixivNovel.novelId(hit.url) != null ||
+                                listOf("小说", "小說", "小説", "novel", "fiction", "同人").any {
+                                    (hit.title + hit.snippet).contains(it, ignoreCase = true)
+                                }
+                        }.map { NovelCandidate(it.title, it.url, InterestProfile.derive(it.title, it.snippet)) }
+                    }
+                }
+                emit(4, lookup(exploration) + webHits)
             }
-        } finally {
-            connection.disconnect()
+        } catch (failure: RecommendationHttpError) {
+            onNotice(if (failure.status in listOf(401, 403)) RecommendationNotice.SignIn else RecommendationNotice.Limited)
         }
     }
 
-    private fun clean(value: String, limit: Int): String = Jsoup.parseBodyFragment(value).text().take(limit)
+    private fun JSONArray?.toCandidates(): List<NovelCandidate> =
+        if (this == null) emptyList() else (0 until minOf(length(), 40)).mapNotNull { optJSONObject(it)?.toCandidate() }
+
+    private fun JSONObject?.toCandidates(): List<NovelCandidate> =
+        this?.keys()?.asSequence()?.take(40)?.mapNotNull { optJSONObject(it)?.toCandidate() }?.toList().orEmpty()
+
+    private fun JSONObject.toCandidate(): NovelCandidate? {
+        val id = PixivNovel.validId(optString("id")) ?: return null
+        val title = optString("title").trim().take(250).ifBlank { return null }
+        val official = PixivNovel.tags(this)
+        val automatic = InterestProfile.derive(title + " " + optString("seriesTitle"))
+        return NovelCandidate(title, PixivNovel.url(id), official + automatic,
+            PixivNovel.validId(optString("userId")), optString("userName").trim().take(200).ifBlank { null },
+            PixivNovel.validId(optString("seriesId")))
+    }
 }

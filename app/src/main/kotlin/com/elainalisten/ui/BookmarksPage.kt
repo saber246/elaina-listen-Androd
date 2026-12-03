@@ -58,6 +58,7 @@ internal fun BookmarksPage(
     onShowFailures: (String) -> Unit,
     onAddQueue: (Bookmark) -> Unit,
     onEditTags: (Bookmark) -> Unit,
+    onRecommendations: () -> Unit,
 ) {
     val allBookmarks by reading.bookmarks.collectAsStateWithLifecycle()
     val bookmarks = allBookmarks.filterNot(Bookmark::isWebsite)
@@ -134,6 +135,7 @@ internal fun BookmarksPage(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
+            TextButton(onClick = onRecommendations) { Text(stringResource(R.string.nav_recommendations)) }
             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.bookmarks_search)) }, singleLine = true)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

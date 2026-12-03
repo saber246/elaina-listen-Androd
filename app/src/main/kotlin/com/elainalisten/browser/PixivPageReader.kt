@@ -78,7 +78,7 @@ internal class PixivPageReader(private val evaluate: suspend (String) -> JSONObj
         return PixivNovel.catalog(body, includeUnavailable).takeIf(List<PixivEntry>::isNotEmpty)
     }
 
-    private suspend fun response(path: String): JSONObject? {
+    suspend fun response(path: String, reportStatus: Boolean = false): JSONObject? {
         val key = JSONObject.quote("elainaPixiv-${UUID.randomUUID()}")
         val target = JSONObject.quote(path)
         val started = evaluate("""
@@ -93,7 +93,11 @@ internal class PixivPageReader(private val evaluate: suspend (String) -> JSONObj
                         const reply = await fetch(location.origin + $target, {
                             credentials: 'same-origin', redirect: 'error', signal: controller.signal
                         });
-                        if (!reply.ok || !reply.body) throw new Error();
+                        if (!reply.ok) {
+                            window[key] = {status: reply.status};
+                            return;
+                        }
+                        if (!reply.body) throw new Error();
                         const reader = reply.body.getReader();
                         const decoder = new TextDecoder();
                         let text = '', size = 0;
@@ -127,6 +131,7 @@ internal class PixivPageReader(private val evaluate: suspend (String) -> JSONObj
                     })()
                 """.trimIndent()) ?: return@withTimeoutOrNull null
             } while (result.optBoolean("pending"))
+            if (reportStatus && result.has("status")) throw RecommendationHttpError(result.optInt("status"))
             result.optJSONObject("value")?.takeIf { it.opt("error") == false }
         }
     }

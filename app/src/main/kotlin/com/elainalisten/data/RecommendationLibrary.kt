@@ -24,17 +24,8 @@ internal class RecommendationLibrary(private val database: BookmarkDatabase) {
                 if (old?.fingerprint == fingerprint) return@map old
                 val article = runCatching(bookmark::readArticle).getOrNull()
                 val official = InterestProfile.clean(article?.officialTags.orEmpty()).ifEmpty { old?.pixiv?.unpackTags().orEmpty() }
-                val text = buildString {
-                    article?.chapters?.asSequence()?.flatMap { it.paragraphs.asSequence() }?.let { paragraphs ->
-                        for (paragraph in paragraphs) {
-                            if (length >= 20_000) break
-                            append(paragraph.take(20_000 - length))
-                            if (length < 20_000) append(' ')
-                        }
-                    }
-                }
                 val title = listOfNotNull(bookmark.title, bookmark.displayName, article?.pixivSeries?.title).joinToString(" ")
-                val automatic = InterestProfile.derive(title, text).filterNot { it in official }.take(8 - official.size)
+                val automatic = NovelTags.fromArticle(title, article).filterNot { it in official }.take(8 - official.size)
                 WorkTags(key, official.packTags(), automatic.packTags(), old?.manual,
                     article?.authorId ?: old?.authorId, article?.authorName ?: old?.authorName, fingerprint)
             }
@@ -55,6 +46,21 @@ internal class RecommendationLibrary(private val database: BookmarkDatabase) {
             }
         }
         rows.associateBy { it.workKey }
+    }
+
+    suspend fun readInterests() = dao.interests()
+    suspend fun history() = dao.history()
+
+    suspend fun publish(rows: List<Recommendation>) = mutex.withLock {
+        if (rows.isNotEmpty()) dao.putRecommendations(rows)
+    }
+
+    suspend fun recordMetadata(key: String, tags: List<String>, authorId: String?, authorName: String?) = mutex.withLock {
+        val previous = dao.works().firstOrNull { it.workKey == key } ?: WorkTags(key, "", "")
+        val official = InterestProfile.clean(tags).ifEmpty { previous.pixiv.unpackTags() }
+        val auto = previous.auto.unpackTags().filterNot { it in official }.take(8 - official.size)
+        dao.putWorks(listOf(previous.copy(pixiv = official.packTags(), auto = auto.packTags(),
+            authorId = authorId ?: previous.authorId, authorName = authorName ?: previous.authorName)))
     }
 
     suspend fun editWork(key: String, tags: String) = mutex.withLock {

@@ -104,7 +104,6 @@ internal fun ElainaApp(
     var savedArticleId by rememberSaveable { mutableStateOf<String?>(null) }
     var downloadedArticleId by rememberSaveable { mutableStateOf<String?>(null) }
     var downloadRequest by remember { mutableStateOf<ReadableArticle?>(null) }
-    var novelSearchKey by remember { mutableStateOf("") }
     var importSeriesId by rememberSaveable { mutableStateOf<String?>(null) }
     var joiningSeries by remember { mutableStateOf(emptySet<String>()) }
     val catalogs by reading.catalogs.collectAsStateWithLifecycle()
@@ -112,6 +111,9 @@ internal fun ElainaApp(
     val allBookmarks by reading.bookmarks.collectAsStateWithLifecycle()
     val allQueue by reading.queue.collectAsStateWithLifecycle()
     val recommendationLibrary = reading.recommendationLibrary
+    val novelRecommendations = remember(reading) {
+        com.elainalisten.data.NovelRecommendations(reading.getApplication(), recommendationLibrary)
+    }
     val interestTags by recommendationLibrary.interests.collectAsStateWithLifecycle(initialValue = emptyList())
     var editingTags by remember { mutableStateOf<Pair<Bookmark, List<String>>?>(null) }
     editingTags?.let { (bookmark, tags) ->
@@ -562,9 +564,10 @@ internal fun ElainaApp(
                     onDelete = { tag -> scope.launch { recommendationLibrary.updateInterest(tag, deleted = true) } })
             }
             composable(Destination.Recommendations.route) {
-                RecommendationsPage(bookmarksByWork.values, catalogs, novelSearchKey,
-                    onSaveKey = { novelSearchKey = it },
-                    onOpen = { url -> if (tabs.current.open(url)) open(Destination.Browser) })
+                RecommendationsPage(bookmarksByWork.isNotEmpty(), interestTags.filter { it.blocked }.map { it.tag }.toSet(),
+                    onInterests = { open(Destination.Interests) },
+                    onOpen = { url -> if (tabs.current.open(url)) open(Destination.Browser) },
+                    search = { batch, notice -> novelRecommendations.search(allBookmarks, allQueue, catalogs, tabs.items.map { it.state.url }, batch, notice) })
             }
             composable(Destination.ReadingArticle.route) {
                 val state by reading.state.collectAsStateWithLifecycle()
@@ -586,6 +589,7 @@ internal fun ElainaApp(
                 BookmarksPage(reading, catalogs, queuedWorks, onOpenPlayer = { select(Destination.Player) },
                     onOpenOriginal = { bookmark -> savedArticleId = bookmark.id; open(Destination.SavedArticle) },
                     onShowFailures = { importSeriesId = it },
+                    onRecommendations = { open(Destination.Recommendations) },
                     onEditTags = { bookmark ->
                         scope.launch {
                             val key = Bookmark.workKey(bookmark.id, bookmark.url)
