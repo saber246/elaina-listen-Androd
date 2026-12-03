@@ -111,6 +111,18 @@ internal fun ElainaApp(
     val imports by reading.seriesImports.collectAsStateWithLifecycle()
     val allBookmarks by reading.bookmarks.collectAsStateWithLifecycle()
     val allQueue by reading.queue.collectAsStateWithLifecycle()
+    val recommendationLibrary = reading.recommendationLibrary
+    val interestTags by recommendationLibrary.interests.collectAsStateWithLifecycle(initialValue = emptyList())
+    var editingTags by remember { mutableStateOf<Pair<Bookmark, List<String>>?>(null) }
+    editingTags?.let { (bookmark, tags) ->
+        WorkTagDialog(bookmark.displayName ?: bookmark.title, tags, onSave = { text ->
+            editingTags = null
+            scope.launch {
+                recommendationLibrary.editWork(Bookmark.workKey(bookmark.id, bookmark.url), text)
+                recommendationLibrary.refresh(allBookmarks, allQueue)
+            }
+        }, onDismiss = { editingTags = null })
+    }
     val bookmarksByWork = remember(allBookmarks) {
         allBookmarks.filterNot(Bookmark::isWebsite).associateBy { Bookmark.workKey(it.id, it.url) }
     }
@@ -540,6 +552,15 @@ internal fun ElainaApp(
                     })
                 }
             }
+            composable(Destination.Interests.route) {
+                LaunchedEffect(allBookmarks, allQueue) { recommendationLibrary.refresh(allBookmarks, allQueue) }
+                InterestsPage(interestTags,
+                    onEdit = { original, tag, weight ->
+                        scope.launch { recommendationLibrary.editInterest(original, tag, weight) }
+                    },
+                    onBlock = { tag, blocked -> scope.launch { recommendationLibrary.updateInterest(tag, blocked) } },
+                    onDelete = { tag -> scope.launch { recommendationLibrary.updateInterest(tag, deleted = true) } })
+            }
             composable(Destination.Recommendations.route) {
                 RecommendationsPage(bookmarksByWork.values, catalogs, novelSearchKey,
                     onSaveKey = { novelSearchKey = it },
@@ -565,6 +586,12 @@ internal fun ElainaApp(
                 BookmarksPage(reading, catalogs, queuedWorks, onOpenPlayer = { select(Destination.Player) },
                     onOpenOriginal = { bookmark -> savedArticleId = bookmark.id; open(Destination.SavedArticle) },
                     onShowFailures = { importSeriesId = it },
+                    onEditTags = { bookmark ->
+                        scope.launch {
+                            val key = Bookmark.workKey(bookmark.id, bookmark.url)
+                            editingTags = bookmark to recommendationLibrary.refresh(allBookmarks, allQueue)[key]?.tags().orEmpty()
+                        }
+                    },
                     onAddQueue = { bookmark ->
                         val queued = queueByWork[Bookmark.workKey(bookmark.id, bookmark.url)]
                         if (queued != null) reading.removeQueueEntry(queued.id)

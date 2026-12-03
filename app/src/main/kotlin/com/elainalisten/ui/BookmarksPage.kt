@@ -57,6 +57,7 @@ internal fun BookmarksPage(
     onOpenOriginal: (Bookmark) -> Unit,
     onShowFailures: (String) -> Unit,
     onAddQueue: (Bookmark) -> Unit,
+    onEditTags: (Bookmark) -> Unit,
 ) {
     val allBookmarks by reading.bookmarks.collectAsStateWithLifecycle()
     val bookmarks = allBookmarks.filterNot(Bookmark::isWebsite)
@@ -123,7 +124,7 @@ internal fun BookmarksPage(
             onOpenOriginal = { onOpenOriginal(bookmark) }, onResume = { resume(bookmark) },
             onMove = { moving = bookmark }, onRename = { renaming = bookmark },
             onQueue = { onAddQueue(bookmark) }, onRemove = { removing = bookmark },
-            onRefreshCover = { bookmark.url?.let(reading::refreshLibraryCover) })
+            onRefreshCover = { bookmark.url?.let(reading::refreshLibraryCover) }, onEditTags = { onEditTags(bookmark) })
     }
 
     LazyColumn(
@@ -297,6 +298,7 @@ private fun BookmarkPagination(page: Int, lastPage: Int, tag: String, onPage: (I
 private fun BookmarkCard(
     bookmark: Bookmark, number: Int?, queued: Boolean, onOpenOriginal: () -> Unit, onResume: () -> Unit,
     onMove: () -> Unit, onRename: () -> Unit, onQueue: () -> Unit, onRemove: () -> Unit, onRefreshCover: () -> Unit,
+    onEditTags: () -> Unit,
 ) {
     val title = bookmark.displayName ?: if (number == null) bookmark.title
         else stringResource(R.string.series_episode_title, number, bookmark.title)
@@ -310,6 +312,7 @@ private fun BookmarkCard(
             LibraryMenuAction(R.string.folder_move, onClick = onMove),
             LibraryMenuAction(if (queued) R.string.queue_remove else R.string.queue_add, onClick = onQueue),
             LibraryMenuAction(R.string.bookmark_rename, onClick = onRename),
+            LibraryMenuAction(R.string.work_tag_edit, onClick = onEditTags),
             LibraryMenuAction(R.string.bookmarks_remove, onClick = onRemove),
         )
     }

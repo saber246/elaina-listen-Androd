@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="interest_title">我的兴趣</string>
+    <string name="interest_add">添加兴趣</string>
+    <string name="interest_edit">修改</string>
+    <string name="interest_delete">删除</string>
+    <string name="interest_block">屏蔽标签</string>
+    <string name="interest_unblock">取消屏蔽</string>
+    <string name="interest_blocked">已屏蔽</string>
+    <string name="interest_tag">兴趣标签</string>
+    <string name="interest_weight">权重 %1$.2f</string>
+    <string name="work_tag_edit">编辑标签</string>
+    <string name="work_tag_help">用逗号或顿号分隔，最多 8 个</string>
     <string name="library_action_busy">正在处理系列…</string>
     <string name="player_seek_retry_hint">音频未就绪。请重试播放后再跳转。</string>
     <string name="player_seek_preparing_hint">正在准备音频。第一段就绪后即可跳转。</string>
