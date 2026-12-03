@@ -25,6 +25,7 @@ import com.elainalisten.article.PixivNovel
 import com.elainalisten.article.PixivSeries
 import com.elainalisten.article.ReadableArticle
 import com.elainalisten.browser.WebAddress
+import com.elainalisten.browser.readRecommendedPage
 import com.elainalisten.browser.BrowserSession
 import com.elainalisten.data.Bookmark
 import com.elainalisten.data.BookmarkDatabase
@@ -1207,8 +1208,10 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
     private suspend fun startQueued(id: String): Boolean {
         var entry = bookmarkWrite.withLock { queueDao.find(id) } ?: return false
         if (entry.snapshot == null) {
-            val novelId = PixivNovel.novelId(entry.sourceUrl) ?: return false
-            val article = loadPixiv(novelId) ?: return false
+            val source = entry.sourceUrl ?: return false
+            val novelId = PixivNovel.novelId(source)
+            val article = if (novelId != null) loadPixiv(novelId) else readRecommendedPage(source, entry.title)
+            article ?: return false
             val encoded = withContext(Dispatchers.Default) { Bookmark.encodeArticle(article) }
             queueDao.fillSnapshot(id, article.title, article.sourceUrl, encoded, article.characterCount)
             entry = queueDao.find(id) ?: return false

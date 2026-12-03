@@ -62,7 +62,7 @@ internal object RecommendationRank {
     ): List<Recommendation> {
         val active = eligible(interests)
         val blocked = interests.filter { it.blocked }.map { it.tag }.toSet()
-        val denominator = active.take(3).sumOf { it.weight }.takeIf { it > 0 } ?: 1.0
+        val denominator = active.firstOrNull()?.weight?.times(1.5) ?: 1.0
         return candidates.mapNotNull { candidate ->
             if (!WebAddress.isAllowed(candidate.url) || candidate.title.isBlank()) return@mapNotNull null
             val key = key(candidate.url)
@@ -165,7 +165,7 @@ internal class NovelRecommendations(
                         val detail = request(web = false) { withTimeoutOrNull(4_000) { pixiv.response("/ajax/novel/$id", reportStatus = true) } }
                             ?.optJSONObject("body") ?: continue
                         library.recordMetadata("pixiv:$id", PixivNovel.tags(detail),
-                            PixivNovel.validId(detail.optString("userId")), detail.optString("userName").ifBlank { null })
+                            PixivNovel.validId(detail.optString("userId")), PixivNovel.authorName(detail))
                     }
                     works = library.refresh(bookmarks, queue)
                     interests = library.readInterests()
@@ -174,9 +174,14 @@ internal class NovelRecommendations(
 
                 val hydrateEarly = top.size < 3
                 if (hydrateEarly) refreshMetadata()
-                val first = top.take(3).map { it.tag }
+                val first = top.take(3).map { interest ->
+                    val terms = listOf(interest.tag) + InterestProfile.synonyms(interest.tag).takeLast(2)
+                    if (terms.size > 1) terms.joinToString(" OR ", "(", ")") else interest.tag
+                }
                 val highest = lookup(first)
-                val extra = if (first.size > 1 && highest.size < 10) lookup(first.take(1)) else emptyList()
+                val extra = if (first.size > 1 && highest.size < 10) {
+                    withTimeoutOrNull(6_000) { lookup(first.take(1)) }.orEmpty()
+                } else emptyList()
                 emit(1, highest + extra)
 
                 val related = top.drop(3).take(7).map { it.tag }
@@ -188,7 +193,7 @@ internal class NovelRecommendations(
                 val same = mutableListOf<NovelCandidate>()
                 if (pixiv != null) {
                     if (!hydrateEarly) refreshMetadata()
-                    for (author in works.values.mapNotNull { it.authorId }.distinct().take(2)) {
+                    for (author in works.values.mapNotNull { it.authorId }.distinct().take(1)) {
                         val response = request(web = false) {
                             pixiv.response("/ajax/user/$author/profile/top", reportStatus = true)
                         }?.optJSONObject("body")
@@ -197,11 +202,25 @@ internal class NovelRecommendations(
                         same += items.map { it.copy(authorId = author) }
                     }
                 }
+                val missingSeries = series.firstOrNull { it !in catalogs }
+                val fetchedSeries = if (missingSeries != null && pixiv != null) {
+                    request(web = false) {
+                        pixiv.response("/ajax/novel/series/$missingSeries/content_titles", reportStatus = true)
+                    }?.optJSONArray("body")?.let {
+                        PixivCatalog(missingSeries, saved.firstNotNullOfOrNull { bookmark ->
+                            bookmark.pixivSeries()?.takeIf { it.id == missingSeries }?.title
+                        }.orEmpty(), PixivNovel.catalog(it))
+                    }
+                } else null
                 for (id in series) {
-                    val catalog = catalogs[id] ?: continue
+                    val catalog = catalogs[id] ?: fetchedSeries?.takeIf { it.id == id } ?: continue
+                    val seriesAuthor = saved.firstNotNullOfOrNull { bookmark ->
+                        if (bookmark.pixivSeries()?.id == id) works[Bookmark.workKey(bookmark.id, bookmark.url)]
+                            ?.takeIf { it.authorId != null } else null
+                    }
                     same += catalog.entries.filter { it.available }.map {
                         NovelCandidate(it.title, PixivNovel.url(it.id), InterestProfile.derive(it.title + " " + catalog.title),
-                            seriesId = id)
+                            authorId = seriesAuthor?.authorId, authorName = seriesAuthor?.authorName, seriesId = id)
                     }
                 }
                 emit(3, same)
@@ -209,16 +228,23 @@ internal class NovelRecommendations(
                 val exploration = top.drop(10).take(2).ifEmpty { top.take(2) }.map { it.tag }
                 val webHits = mutableListOf<NovelCandidate>()
                 if (exploration.isNotEmpty()) {
-                    val query = exploration.joinToString(" OR ") + " 小说"
+                    val query = exploration.joinToString(" OR ", "(", ")") + " 小说 在线阅读"
+                    val userAgent = android.webkit.WebSettings.getDefaultUserAgent(context)
                     val sites = hosts.filter { it != "pixiv.net" }.sorted().take(2)
                     for (term in sites.map { "$query site:$it" } + query) {
-                        val results = request(web = true) { searchNovelPages(term) }.orEmpty()
+                        val results = request(web = true) { searchNovelPages(term, userAgent) }.orEmpty()
                         webHits += results.filter { hit ->
                             PixivNovel.novelId(hit.url) != null ||
                                 listOf("小说", "小說", "小説", "novel", "fiction", "同人").any {
                                     (hit.title + hit.snippet).contains(it, ignoreCase = true)
                                 }
-                        }.map { NovelCandidate(it.title, it.url, InterestProfile.derive(it.title, it.snippet)) }
+                        }.map { hit ->
+                            val evidence = (hit.title + " " + hit.snippet).lowercase(Locale.ROOT)
+                            val found = top.filter { interest ->
+                                (listOf(interest.tag) + InterestProfile.synonyms(interest.tag)).any(evidence::contains)
+                            }.map { it.tag }
+                            NovelCandidate(hit.title, hit.url, found + InterestProfile.derive(hit.title, hit.snippet))
+                        }
                     }
                 }
                 emit(4, lookup(exploration) + webHits)
@@ -240,7 +266,7 @@ internal class NovelRecommendations(
         val official = PixivNovel.tags(this)
         val automatic = InterestProfile.derive(title + " " + optString("seriesTitle"))
         return NovelCandidate(title, PixivNovel.url(id), official + automatic,
-            PixivNovel.validId(optString("userId")), optString("userName").trim().take(200).ifBlank { null },
+            PixivNovel.validId(optString("userId")), PixivNovel.authorName(this),
             PixivNovel.validId(optString("seriesId")))
     }
 }

@@ -4,6 +4,9 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.elainalisten.data.BookmarkDatabase
+import com.elainalisten.data.Recommendation
+import com.elainalisten.data.RecommendationFeedback
+import com.elainalisten.data.RecommendationLibrary
 import com.elainalisten.data.InterestTag
 import com.elainalisten.data.WorkTags
 import java.util.UUID
@@ -14,6 +17,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RecommendationMigrationTest {
+    @Test
+    fun feedbackPersistsAndWantAddsOnlyOneQueueEntry() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, BookmarkDatabase::class.java).build()
+        try {
+            val library = RecommendationLibrary(db)
+            library.editInterest(null, "奇幻", .6)
+            val row = Recommendation("pixiv:51", "故事", "https://www.pixiv.net/novel/show.php?id=51",
+                "pixiv.net", "奇幻", "奇幻", null, false, false, 70, shownAt = 1L, batch = 1)
+            library.publish(listOf(row))
+            assertTrue(library.respond(row.workKey, RecommendationFeedback.Want))
+            assertTrue(!library.respond(row.workKey, RecommendationFeedback.Want))
+            assertEquals("WANT", library.history().single().status)
+            assertEquals(row.url, db.queue().ordered().single().sourceUrl)
+            assertEquals(.65, library.readInterests().single().weight, .001)
+            val other = row.copy(workKey = "pixiv:52", url = "https://www.pixiv.net/novel/show.php?id=52")
+            library.publish(listOf(other))
+            assertTrue(library.respond(other.workKey, RecommendationFeedback.Dismiss))
+            assertEquals(.55, library.readInterests().single().weight, .001)
+            library.updateInterest("奇幻", blocked = true)
+            assertTrue(library.readInterests().single().blocked)
+            library.updateInterest("奇幻", blocked = false)
+            assertTrue(!library.readInterests().single().blocked)
+        } finally { db.close() }
+        Unit
+    }
+
     @Test
     fun coverSchemaUpgradesAndPreservesBookmarkCoverAndProgress() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()

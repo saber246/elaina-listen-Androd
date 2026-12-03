@@ -5,9 +5,12 @@ import android.content.Context
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.elainalisten.article.ArticleExtractor
+import com.elainalisten.article.PageSnapshot
+import com.elainalisten.article.ReadableArticle
 import java.io.IOException
 import java.net.URI
-import java.net.URLDecoder
+import java.util.Base64
 import java.net.URLEncoder
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
@@ -18,7 +21,6 @@ import org.json.JSONObject
 import org.jsoup.Jsoup
 
 internal class RecommendationHttpError(val status: Int) : IOException()
-internal class PixivLoginRequired : IOException()
 
 internal fun searchEncode(text: String): String = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
 
@@ -65,24 +67,37 @@ internal suspend fun <T> withPixivSearchSession(context: Context, action: suspen
     }
 }
 
+internal suspend fun readRecommendedPage(url: String, title: String): ReadableArticle? = withContext(Dispatchers.IO) {
+    if (!WebAddress.isAllowed(url)) return@withContext null
+    try {
+        val response = Jsoup.connect(url).timeout(8_000).maxBodySize(1_000_000)
+            .ignoreHttpErrors(true).followRedirects(false).execute()
+        if (response.statusCode() != 200) return@withContext null
+        val page = response.parse()
+        ArticleExtractor.extract(PageSnapshot(url, page.title(), page.outerHtml()), title)
+    } catch (_: IOException) {
+        null
+    }
+}
+
 internal data class WebNovelHit(val title: String, val url: String, val snippet: String)
 
-internal suspend fun searchNovelPages(query: String): List<WebNovelHit> = withContext(Dispatchers.IO) {
-    val reply = Jsoup.connect("https://html.duckduckgo.com/html/?q=${searchEncode(query)}")
+internal suspend fun searchNovelPages(query: String, userAgent: String): List<WebNovelHit> = withContext(Dispatchers.IO) {
+    val reply = Jsoup.connect("https://cn.bing.com/search?q=${searchEncode(query)}&count=10").userAgent(userAgent)
         .timeout(7_000).maxBodySize(500_000).ignoreHttpErrors(true).followRedirects(false).execute()
     if (reply.statusCode() != 200) throw RecommendationHttpError(reply.statusCode())
     val page = reply.parse()
-    if (page.selectFirst("#challenge-form, .anomaly-modal") != null) throw RecommendationHttpError(429)
-    page.select(".result").take(24).mapNotNull { row ->
-        val link = row.selectFirst("a.result__a") ?: return@mapNotNull null
+    if (page.selectFirst("#b_captcha, #captcha_c, form[action*=challenge]") != null) throw RecommendationHttpError(429)
+    page.select("li.b_algo").take(24).mapNotNull { row ->
+        val link = row.selectFirst(".b_algoheader a, h2 a, a:has(h2)") ?: return@mapNotNull null
         val href = link.absUrl("href")
         val target = runCatching {
             val uri = URI(href)
-            if (uri.host in setOf("duckduckgo.com", "html.duckduckgo.com") && uri.path.startsWith("/l/")) {
-                uri.rawQuery.orEmpty().split('&').firstOrNull { it.startsWith("uddg=") }
-                    ?.substringAfter('=')?.let { URLDecoder.decode(it, "UTF-8") }.orEmpty()
+            if (uri.host in setOf("cn.bing.com", "www.bing.com") && uri.path.startsWith("/ck/")) {
+                uri.rawQuery.orEmpty().split('&').firstOrNull { it.startsWith("u=a1") }?.removePrefix("u=a1")
+                    ?.let { String(Base64.getUrlDecoder().decode(it), Charsets.UTF_8) }.orEmpty()
             } else href
         }.getOrNull()?.takeIf(WebAddress::isAllowed) ?: return@mapNotNull null
-        WebNovelHit(link.text().take(180), target, row.selectFirst(".result__snippet")?.text().orEmpty().take(400))
+        WebNovelHit(link.text().take(180), target, row.selectFirst(".b_caption p, p.b_lineclamp2")?.text().orEmpty().take(400))
     }
 }

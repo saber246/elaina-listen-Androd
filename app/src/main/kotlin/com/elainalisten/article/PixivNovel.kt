@@ -57,14 +57,17 @@ internal object PixivNovel {
         }
         return ReadableArticle(title, url(id), chapters, pixivSeries = series, pixivFull = true,
             officialTags = tags(record), authorId = validId(record.optString("userId")),
-            authorName = record.optString("userName").trim().take(200).ifBlank { null })
+            authorName = authorName(record))
     }
+
+    fun authorName(record: JSONObject): String? = (record.opt("userName") as? String)
+        ?.trim()?.take(200)?.takeIf(String::isNotBlank)
 
     fun tags(record: JSONObject): List<String> {
         val rows = record.optJSONObject("tags")?.optJSONArray("tags") ?: record.optJSONArray("tags") ?: return emptyList()
         return (0 until minOf(rows.length(), 64)).mapNotNull { index ->
             val value = rows.opt(index)
-            (if (value is JSONObject) value.optString("tag") else value as? String)
+            (if (value is JSONObject) value.opt("tag") as? String else value as? String)
                 ?.trim()?.take(120)?.takeIf(String::isNotBlank)
         }
     }

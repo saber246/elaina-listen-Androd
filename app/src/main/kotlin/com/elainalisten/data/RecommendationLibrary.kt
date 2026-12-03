@@ -55,6 +55,23 @@ internal class RecommendationLibrary(private val database: BookmarkDatabase) {
         if (rows.isNotEmpty()) dao.putRecommendations(rows)
     }
 
+    suspend fun respond(key: String, feedback: RecommendationFeedback): Boolean = mutex.withLock {
+        database.withTransaction {
+            val result = dao.find(key)?.takeIf { it.status == "SHOWN" } ?: return@withTransaction false
+            if (feedback == RecommendationFeedback.Want) {
+                val queue = database.queue()
+                val alreadyQueued = queue.ordered().any {
+                    it.sourceUrl?.takeIf(com.elainalisten.browser.WebAddress::isAllowed)
+                        ?.let(RecommendationRank::key) == result.workKey
+                }
+                if (!alreadyQueued) queue.append(listOf(QueueEntry.fromLink(result.title, result.url)))
+            }
+            dao.putInterests(adjustInterests(dao.interests(), result, feedback))
+            dao.putRecommendations(listOf(result.copy(status = feedback.status, feedbackAt = System.currentTimeMillis())))
+            true
+        }
+    }
+
     suspend fun recordMetadata(key: String, tags: List<String>, authorId: String?, authorName: String?) = mutex.withLock {
         val previous = dao.works().firstOrNull { it.workKey == key } ?: WorkTags(key, "", "")
         val official = InterestProfile.clean(tags).ifEmpty { previous.pixiv.unpackTags() }

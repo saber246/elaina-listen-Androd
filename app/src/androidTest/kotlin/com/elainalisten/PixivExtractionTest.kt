@@ -26,7 +26,8 @@ class PixivExtractionTest {
         val id = "410001"
         val middle = "满山都是落叶，河水流向开阔的远方。".repeat(4_500)
         val text = "[chapter:上篇]\n开篇的文字。\n[newpage]$middle\n[chapter:下篇]\n最终一行。"
-        val novel = record(id, text)
+        val novel = record(id, text).put("userId", "1234").put("userName", "测试作者")
+            .put("tags", JSONObject().put("tags", JSONArray().put(JSONObject().put("tag", "奇幻"))))
         val data = JSONObject().put("novel", JSONObject().put(id, novel)).toString().replace("'", "&#39;")
         val page = "<meta name='meta-preload-data' content='$data'><article>只展示第一页。</article>"
         withBrowser(id, page) { browser ->
@@ -34,6 +35,9 @@ class PixivExtractionTest {
             val article = checkNotNull(extraction.article)
             assertFalse(extraction.pixivFailed)
             assertTrue(article.pixivFull)
+            assertEquals("1234", article.authorId)
+            assertEquals("测试作者", article.authorName)
+            assertEquals(listOf("奇幻"), article.officialTags)
             assertEquals(listOf("上篇", "下篇"), article.chapters.map { it.title })
             assertEquals(middle, article.chapters.first().paragraphs.drop(1).joinToString(""))
             assertEquals("最终一行。", article.chapters.last().paragraphs.single())

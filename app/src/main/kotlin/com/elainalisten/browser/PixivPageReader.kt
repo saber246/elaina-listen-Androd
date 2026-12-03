@@ -66,7 +66,18 @@ internal class PixivPageReader(private val evaluate: suspend (String) -> JSONObj
                     } catch (_) { return null; }
                 })()
             """.trimIndent())?.let { PixivNovel.parse(safeId, it) }
-            if (preloaded != null) return preloaded
+            if (preloaded != null) {
+                if (preloaded.officialTags.isNotEmpty() && preloaded.authorId != null && preloaded.authorName != null) {
+                    return preloaded
+                }
+                val details = withTimeoutOrNull(3_000) { response("/ajax/novel/$safeId") }
+                    ?.optJSONObject("body") ?: return preloaded
+                return preloaded.copy(
+                    officialTags = preloaded.officialTags.ifEmpty { PixivNovel.tags(details) },
+                    authorId = preloaded.authorId ?: PixivNovel.validId(details.optString("userId")),
+                    authorName = preloaded.authorName ?: PixivNovel.authorName(details),
+                )
+            }
         }
         val body = response("/ajax/novel/$safeId")?.optJSONObject("body") ?: return null
         return PixivNovel.parse(safeId, body)

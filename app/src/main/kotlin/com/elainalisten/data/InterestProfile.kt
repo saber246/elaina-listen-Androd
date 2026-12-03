@@ -1,5 +1,6 @@
 package com.elainalisten.data
 
+import java.text.BreakIterator
 import java.text.Normalizer
 import java.util.Locale
 import kotlin.math.pow
@@ -39,6 +40,9 @@ internal object InterestProfile {
 
     fun synonyms(tag: String): List<String> = equivalents.firstOrNull { it.first() == tag }?.drop(1).orEmpty()
 
+    private val eastAsianScripts = setOf(Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA,
+        Character.UnicodeScript.KATAKANA)
+
     fun derive(title: String, text: String = ""): List<String> {
         val headline = title.lowercase(Locale.ROOT)
         val sample = text.take(20_000).lowercase(Locale.ROOT)
@@ -51,10 +55,25 @@ internal object InterestProfile {
             }
             if (count >= 2) group.first() to count else null
         }
-        val repeated = words.findAll(sample).map { it.value }.filterNot(stopWords::contains)
+        val alphabetic = words.findAll(sample).map { it.value }.filterNot(stopWords::contains)
+        val repeated = (alphabetic + eastAsianWords(sample)).map(::normalize)
             .groupingBy { it }.eachCount().filterValues { it >= 3 }.toList()
         return clean(titleTags + (topics + repeated).sortedWith(
             compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first }).map { it.first })
+    }
+
+    private fun eastAsianWords(text: String): Sequence<String> = sequence {
+        val breaks = BreakIterator.getWordInstance(Locale.CHINESE).apply { setText(text) }
+        var start = breaks.first()
+        var end = breaks.next()
+        while (end != BreakIterator.DONE) {
+            if (end - start in 2..12) {
+                val word = text.substring(start, end)
+                if (word.all { Character.UnicodeScript.of(it.code) in eastAsianScripts }) yield(word)
+            }
+            start = end
+            end = breaks.next()
+        }
     }
 
     data class Seed(val tags: List<String>, val completed: Boolean, val heard: Boolean, val queued: Boolean, val updated: Long)
@@ -67,7 +86,7 @@ internal object InterestProfile {
             seed.tags.distinct().forEach { tag -> scores[tag] = scores.getOrDefault(tag, 0.0) + weight }
         }
         val previous = stored.associateBy { it.tag }
-        val maximum = scores.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
+        val maximum = scores.filterKeys { previous[it]?.let { row -> row.blocked || row.deleted } != true }.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
         val rows = (scores.keys + previous.keys).map { tag ->
             val row = previous[tag] ?: InterestTag(tag, 0.0)
             if (row.manual) row else row.copy(
