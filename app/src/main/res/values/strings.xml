@@ -23,8 +23,6 @@
     <string name="browser_extract_timeout">提取正文超时，请重试。</string>
     <string name="cover_refresh">刷新封面</string>
     <string name="queue_actions">听单操作</string>
-    <string name="bookmarks_single_section">单篇</string>
-    <string name="bookmarks_series_section">系列</string>
     <string name="bookmarks_previous_page">上一页</string>
     <string name="bookmarks_next_page">下一页</string>
     <string name="bookmarks_page_number">%1$d / %2$d</string>
@@ -227,8 +225,6 @@
     <string name="series_progress_complete">共 %1$d 话 · 已听完</string>
     <string name="series_expand">展开系列</string>
     <string name="series_collapse">收起系列</string>
-    <string name="bookmarks_search">搜索收藏标题</string>
-    <string name="bookmarks_no_results">没有匹配的收藏</string>
     <string name="bookmark_local">本地文字</string>
     <string name="bookmark_actions">收藏操作</string>
     <string name="bookmark_rename">重命名</string>

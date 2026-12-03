@@ -16,12 +16,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -58,17 +60,14 @@ internal fun BookmarksPage(
     onShowFailures: (String) -> Unit,
     onAddQueue: (Bookmark) -> Unit,
     onEditTags: (Bookmark) -> Unit,
-    onRecommendations: () -> Unit,
 ) {
     val allBookmarks by reading.bookmarks.collectAsStateWithLifecycle()
     val bookmarks = allBookmarks.filterNot(Bookmark::isWebsite)
     val folders by reading.folders.collectAsStateWithLifecycle()
     LaunchedEffect(reading) { reading.backfillLibraryCovers() }
-    var query by rememberSaveable { mutableStateOf("") }
     var expanded by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
-    var singlePage by rememberSaveable(query, filter) { mutableStateOf(0) }
-    var seriesPage by rememberSaveable(query, filter) { mutableStateOf(0) }
+    var page by rememberSaveable(filter) { mutableIntStateOf(0) }
     val list = rememberLazyListState()
     var removing by remember { mutableStateOf<Bookmark?>(null) }
     var moving by remember { mutableStateOf<Bookmark?>(null) }
@@ -91,30 +90,25 @@ internal fun BookmarksPage(
             entries.map { it.id to (catalog to it.number) }
         }.toMap()
     }
-    val term = query.trim()
-    fun matches(bookmark: Bookmark): Boolean {
-        val number = episodes[PixivNovel.novelId(bookmark.url)]?.second
-        val title = bookmark.displayName ?: if (number == null) bookmark.title else "$number · ${bookmark.title}"
-        return title.contains(term, ignoreCase = true) || bookmark.title.contains(term, ignoreCase = true)
-    }
     val groups = inFolder.groupBy { episodes[PixivNovel.novelId(it.url)]?.first?.id }
-    val visible = inFolder.filter { bookmark ->
-        val catalog = episodes[PixivNovel.novelId(bookmark.url)]?.first
-        matches(bookmark) || catalog?.title?.contains(term, ignoreCase = true) == true
+    val entries = buildList {
+        val seenSeries = mutableSetOf<String>()
+        // Bookmarks arrive newest first, so each series takes its newest bookmark's place.
+        for (bookmark in inFolder) {
+            val catalog = episodes[PixivNovel.novelId(bookmark.url)]?.first
+            if (catalog == null) add(BookmarkListEntry.Single(bookmark))
+            else if (seenSeries.add(catalog.id)) add(BookmarkListEntry.Series(catalog))
+        }
+        if (filter == null) {
+            for (catalog in catalogs.values) {
+                if (catalog.failed.isNotEmpty() && catalog.id !in seenSeries) add(BookmarkListEntry.Series(catalog))
+            }
+        }
     }
-    val blocked = catalogs.values.filter { catalog ->
-        catalog.failed.isNotEmpty() && catalog.id !in groups && filter == null && catalog.title.contains(term, ignoreCase = true)
-    }
-    val singles = visible.filter { episodes[PixivNovel.novelId(it.url)] == null }
-    val series = (visible.mapNotNull { episodes[PixivNovel.novelId(it.url)]?.first } + blocked).distinctBy(PixivCatalog::id)
-    val singleIndex = singlePage.coerceIn(0, lastBookmarkPage(singles.size))
-    val seriesIndex = seriesPage.coerceIn(0, lastBookmarkPage(series.size))
-    val shownSingles = singles.drop(singleIndex * bookmarkPageSize).take(bookmarkPageSize)
-    val shownSeries = series.drop(seriesIndex * bookmarkPageSize).take(bookmarkPageSize)
-    LaunchedEffect(singleIndex, seriesIndex) {
-        singlePage = singleIndex
-        seriesPage = seriesIndex
-    }
+    val lastPage = (entries.size - 1).coerceAtLeast(0) / bookmarkPageSize
+    val pageIndex = page.coerceIn(0, lastPage)
+    val shownEntries = entries.drop(pageIndex * bookmarkPageSize).take(bookmarkPageSize)
+    LaunchedEffect(pageIndex) { page = pageIndex }
 
     fun resume(bookmark: Bookmark) {
         if (reading.restoreBookmark(bookmark)) onOpenPlayer()
@@ -135,9 +129,6 @@ internal fun BookmarksPage(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            TextButton(onClick = onRecommendations) { Text(stringResource(R.string.nav_recommendations)) }
-            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.bookmarks_search)) }, singleLine = true)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
@@ -163,68 +154,58 @@ internal fun BookmarksPage(
                 TextButton(onClick = { editor = FolderEditor(null) }) { Text(stringResource(R.string.folder_new)) }
             }
         }
-        if (visible.isEmpty() && blocked.isEmpty()) item {
-            if (query.isBlank()) CharacterArtwork(R.drawable.bookmarks_empty_art, Modifier.size(88.dp))
-            val empty = when {
-                query.isNotBlank() -> R.string.bookmarks_no_results
-                filter == null -> R.string.bookmarks_empty
-                else -> R.string.folder_empty
-            }
+        if (entries.isEmpty()) item {
+            CharacterArtwork(R.drawable.bookmarks_empty_art, Modifier.size(88.dp))
+            val empty = if (filter == null) R.string.bookmarks_empty else R.string.folder_empty
             Text(stringResource(empty))
         }
-        if (singles.isNotEmpty()) {
-            item(key = "single-heading") { Text(stringResource(R.string.bookmarks_single_section), style = MaterialTheme.typography.titleSmall) }
-            items(shownSingles, key = Bookmark::id) { card(it, null) }
-            item(key = "single-pagination") {
-                BookmarkPagination(singleIndex, lastBookmarkPage(singles.size), "single") { page ->
-                    singlePage = page
-                    list.requestScrollToItem(1)
+        for (entry in shownEntries) {
+            val catalog = when (entry) {
+                is BookmarkListEntry.Single -> {
+                    item(key = entry.bookmark.id) { card(entry.bookmark, null) }
+                    continue
                 }
+                is BookmarkListEntry.Series -> entry.catalog
+            }
+            val all = groups[catalog.id].orEmpty().distinctBy { PixivNovel.novelId(it.url) }
+                .sortedBy { episodes[PixivNovel.novelId(it.url)]?.second }
+            val latest = all.filter { it.completed || it.positionMs > 0 || it.chapter > 0 || it.paragraph > 0 }
+                .maxByOrNull(Bookmark::updatedAt)
+            val heard = episodes[PixivNovel.novelId(latest?.url)]?.second
+            val toResume = latest?.takeUnless(Bookmark::completed)
+                ?: all.firstOrNull { !it.completed && (episodes[PixivNovel.novelId(it.url)]?.second ?: 0) > (heard ?: 0) }
+                ?: all.firstOrNull { !it.completed } ?: all.firstOrNull()
+            val cover = all.firstOrNull { it.coverUrl != null } ?: all.firstOrNull()
+            val open = catalog.id in expanded
+            val toggle = { expanded = ArrayList(if (open) expanded - catalog.id else expanded + catalog.id) }
+            item(key = "series-${catalog.id}") {
+                val total = all.sumOf { it.characterCount?.toLong() ?: 0L }
+                    .takeIf { all.any { it.characterCount != null } }
+                val failureAction = if (catalog.failed.isEmpty()) emptyArray() else arrayOf(
+                    LibraryMenuAction(R.string.series_show_failures) { onShowFailures(catalog.id) },
+                )
+                LibraryCard(catalog.title, total, cover?.coverUrl, cover?.coverAttemptedAt,
+                    onClick = { if (all.isNotEmpty()) toggle() else onShowFailures(catalog.id) },
+                    modifier = Modifier.testTag("bookmark-series-${catalog.id}")) {
+                    LibraryCardMenu("bookmark-series-actions-${catalog.id}",
+                        LibraryMenuAction(R.string.bookmarks_resume, enabled = toResume != null) { toResume?.let(::resume) },
+                        LibraryMenuAction(if (open) R.string.series_collapse else R.string.series_expand,
+                            enabled = all.isNotEmpty(), onClick = toggle),
+                        LibraryMenuAction(R.string.cover_refresh, enabled = cover?.url != null) {
+                            cover?.url?.let(reading::refreshLibraryCover)
+                        },
+                        *failureAction)
+                }
+            }
+            if (open) {
+                items(all, key = Bookmark::id) { episode -> card(episode, episodes[PixivNovel.novelId(episode.url)]?.second) }
             }
         }
-        if (series.isNotEmpty()) {
-            item(key = "series-heading") { Text(stringResource(R.string.bookmarks_series_section), style = MaterialTheme.typography.titleSmall) }
-            shownSeries.forEach { catalog ->
-                val all = groups[catalog.id].orEmpty().distinctBy { PixivNovel.novelId(it.url) }
-                    .sortedBy { episodes[PixivNovel.novelId(it.url)]?.second }
-                val latest = all.filter { it.completed || it.positionMs > 0 || it.chapter > 0 || it.paragraph > 0 }
-                    .maxByOrNull(Bookmark::updatedAt)
-                val heard = episodes[PixivNovel.novelId(latest?.url)]?.second
-                val toResume = latest?.takeUnless(Bookmark::completed)
-                    ?: all.firstOrNull { !it.completed && (episodes[PixivNovel.novelId(it.url)]?.second ?: 0) > (heard ?: 0) }
-                    ?: all.firstOrNull { !it.completed } ?: all.firstOrNull()
-                val cover = all.firstOrNull { it.coverUrl != null } ?: all.firstOrNull()
-                val open = catalog.id in expanded
-                item(key = "series-${catalog.id}") {
-                    val total = all.sumOf { it.characterCount?.toLong() ?: 0L }
-                        .takeIf { all.any { it.characterCount != null } }
-                    val failureAction = if (catalog.failed.isEmpty()) emptyArray() else arrayOf(
-                        LibraryMenuAction(R.string.series_show_failures) { onShowFailures(catalog.id) },
-                    )
-                    LibraryCard(catalog.title, total, cover?.coverUrl, cover?.coverAttemptedAt,
-                        onClick = { if (toResume != null) resume(toResume) else onShowFailures(catalog.id) },
-                        modifier = Modifier.testTag("bookmark-series-${catalog.id}")) {
-                        LibraryCardMenu("bookmark-series-actions-${catalog.id}",
-                            LibraryMenuAction(R.string.bookmarks_resume, enabled = toResume != null) { toResume?.let(::resume) },
-                            LibraryMenuAction(if (open) R.string.series_collapse else R.string.series_expand, enabled = all.isNotEmpty()) {
-                                expanded = ArrayList(if (open) expanded - catalog.id else expanded + catalog.id)
-                            },
-                            LibraryMenuAction(R.string.cover_refresh, enabled = cover?.url != null) {
-                                cover?.url?.let(reading::refreshLibraryCover)
-                            },
-                            *failureAction)
-                    }
-                }
-                if (open) {
-                    items(all.filter { matches(it) || catalog.title.contains(term, ignoreCase = true) },
-                        key = Bookmark::id) { entry -> card(entry, episodes[PixivNovel.novelId(entry.url)]?.second) }
-                }
-            }
-            item(key = "series-pagination") {
-                BookmarkPagination(seriesIndex, lastBookmarkPage(series.size), "series") { page ->
-                    seriesPage = page
-                    val heading = if (shownSingles.isEmpty()) 1 else shownSingles.size + 3
-                    list.requestScrollToItem(heading)
+        if (lastPage > 0) {
+            item(key = "pagination") {
+                BookmarkPagination(pageIndex, lastPage) { nextPage ->
+                    page = nextPage
+                    list.requestScrollToItem(1)
                 }
             }
         }
@@ -279,11 +260,14 @@ internal fun BookmarksPage(
 
 private const val bookmarkPageSize = 10
 
-private fun lastBookmarkPage(count: Int) = (count - 1).coerceAtLeast(0) / bookmarkPageSize
+private sealed interface BookmarkListEntry {
+    data class Single(val bookmark: Bookmark) : BookmarkListEntry
+    data class Series(val catalog: PixivCatalog) : BookmarkListEntry
+}
 
 @Composable
-private fun BookmarkPagination(page: Int, lastPage: Int, tag: String, onPage: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().testTag("bookmark-pagination-$tag"),
+private fun BookmarkPagination(page: Int, lastPage: Int, onPage: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().testTag("bookmark-pagination"),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = { onPage(page - 1) }, enabled = page > 0) {
             Text(stringResource(R.string.bookmarks_previous_page))
@@ -304,8 +288,9 @@ private fun BookmarkCard(
 ) {
     val title = bookmark.displayName ?: if (number == null) bookmark.title
         else stringResource(R.string.series_episode_title, number, bookmark.title)
-    LibraryCard(title, bookmark.characterCount?.toLong(), bookmark.coverUrl, bookmark.coverAttemptedAt,
-        onClick = onResume, modifier = Modifier.testTag("bookmark-card-${bookmark.id}")) {
+    val count = bookmark.characterCount?.toLong()
+    val card = Modifier.testTag("bookmark-card-${bookmark.id}")
+    val menu: @Composable () -> Unit = {
         LibraryCardMenu("bookmark-actions-${bookmark.id}",
             LibraryMenuAction(R.string.bookmarks_resume, onClick = onResume),
             LibraryMenuAction(R.string.read_original, onClick = onOpenOriginal),
@@ -317,6 +302,20 @@ private fun BookmarkCard(
             LibraryMenuAction(R.string.work_tag_edit, onClick = onEditTags),
             LibraryMenuAction(R.string.bookmarks_remove, onClick = onRemove),
         )
+    }
+    if (number == null) {
+        LibraryCard(title, count, bookmark.coverUrl, bookmark.coverAttemptedAt, onClick = onResume, modifier = card, menu = menu)
+    } else {
+        OutlinedCard(onClick = onResume, modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp).then(card)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(start = 12.dp, top = 8.dp, bottom = 8.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(characterCountLabel(count), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                menu()
+            }
+        }
     }
 }
 

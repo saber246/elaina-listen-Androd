@@ -601,10 +601,6 @@ internal fun ElainaApp(
                 BookmarksPage(reading, catalogs, queuedWorks, onOpenPlayer = { select(Destination.Player) },
                     onOpenOriginal = { bookmark -> savedArticleId = bookmark.id; open(Destination.SavedArticle) },
                     onShowFailures = { importSeriesId = it },
-                    onRecommendations = {
-                        recommendationState = RecommendationViewState()
-                        open(Destination.Recommendations)
-                    },
                     onEditTags = { bookmark ->
                         scope.launch {
                             val key = Bookmark.workKey(bookmark.id, bookmark.url)

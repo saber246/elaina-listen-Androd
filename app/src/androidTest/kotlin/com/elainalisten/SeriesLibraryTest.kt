@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -17,7 +18,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -152,9 +152,27 @@ class SeriesLibraryTest {
             compose.onNodeWithTag("tab-home").performClick()
             compose.onNodeWithTag("home-bookmarks").performClick()
             val list = compose.onNodeWithTag("bookmark-list")
-            list.performScrollToNode(hasTestTag("bookmark-series-$series"))
+            val seriesTag = "bookmark-series-$series"
+            val header = compose.onNodeWithTag(seriesTag)
+            list.performScrollToNode(hasTestTag(seriesTag))
             compose.onNodeWithText("1 · 开场").assertDoesNotExist()
-            compose.onNodeWithTag("bookmark-series-$series").performClick()
+            val headerBounds = header.getUnclippedBoundsInRoot()
+            header.performClick()
+            val firstCardTag = "bookmark-card-$firstKey"
+            list.performScrollToNode(hasTestTag(firstCardTag))
+            compose.onNodeWithText("1 · 开场").assertIsDisplayed()
+            compose.onNode(hasText("800 字") and hasAnyAncestor(hasTestTag(firstCardTag)),
+                useUnmergedTree = true).assertIsDisplayed()
+            compose.onNode(hasTestTag("library-cover") and hasAnyAncestor(hasTestTag(firstCardTag)),
+                useUnmergedTree = true).assertDoesNotExist()
+            val episodeBounds = compose.onNodeWithTag(firstCardTag).getUnclippedBoundsInRoot()
+            assertTrue(episodeBounds.right - episodeBounds.left < headerBounds.right - headerBounds.left)
+            assertTrue(episodeBounds.bottom - episodeBounds.top < headerBounds.bottom - headerBounds.top)
+            list.performScrollToNode(hasTestTag(seriesTag))
+            header.performClick()
+            compose.onNodeWithText("1 · 开场").assertDoesNotExist()
+            compose.onNodeWithTag("bookmark-series-actions-$series").performClick()
+            compose.onNodeWithText(text(R.string.bookmarks_resume)).performClick()
             compose.waitUntil(timeoutMillis = 15_000) { PixivNovel.novelId(reader.state.value.article?.sourceUrl) == firstId }
             compose.runOnIdle { reader.pause() }
             compose.onNodeWithTag("tab-home").performClick()
@@ -209,45 +227,51 @@ class SeriesLibraryTest {
     }
 
     @Test
-    fun singlesAndSeriesHaveIndependentTenItemPages() {
+    fun singlesAndSeriesShareTenItemPagesInNewestFirstOrder() {
         val reader = compose.activity.reading
         val database = BookmarkDatabase.open(compose.activity)
         val now = System.currentTimeMillis()
-        fun bookmark(index: Int, series: Boolean): Bookmark {
-            val title = "分页测试${if (series) "篇目" else "单篇"} $index"
-            val article = ReadableArticle(title, if (series) PixivNovel.url((632100 + index).toString()) else null,
+        fun bookmark(index: Int, series: Int? = null): Bookmark {
+            val title = "分页测试${if (series == null) "单篇" else "篇目"} $index"
+            val article = ReadableArticle(title, series?.let { PixivNovel.url((632100 + index).toString()) },
                 listOf(Chapter(title, listOf("窗外落下细雨。"))),
-                pixivSeries = if (series) PixivSeries((632200 + index).toString(), "分页测试系列 $index", null, 1) else null)
+                pixivSeries = series?.let { PixivSeries((632200 + it).toString(), "分页测试系列 $it", null, index) })
             return Bookmark(Bookmark.idFor(article), title, article.sourceUrl, Bookmark.encodeArticle(article),
                 0, 0, 0, 0, 0, Voice.Matcha.id, 1f, now - index,
                 characterCount = article.characterCount, coverAttemptedAt = now)
         }
-        val books = (1..11).flatMap { listOf(bookmark(it, false), bookmark(it, true)) }
+        val books = (1..11).map { bookmark(it, it.takeIf { it % 2 == 0 }) } + bookmark(12, 2)
         try {
             appCall {
                 books.drop(1).forEach { database.bookmarks().insert(it) }
                 reader.putBookmark(books.first().readArticle())
             }
+            val ids = books.map(Bookmark::id).toSet()
+            compose.waitUntil(timeoutMillis = 10_000) {
+                reader.bookmarks.value.map(Bookmark::id).containsAll(ids)
+            }
             compose.onNodeWithTag("home-bookmarks").performClick()
-            compose.onNodeWithText(text(R.string.bookmarks_search)).performTextInput("分页测试")
             val list = compose.onNodeWithTag("bookmark-list")
-            fun pagination(section: String, label: String) = compose.onNode(hasText(label) and
-                hasAnyAncestor(hasTestTag("bookmark-pagination-$section")))
+            compose.onNodeWithText("搜索收藏标题").assertDoesNotExist()
+            compose.onNodeWithText(text(R.string.nav_recommendations)).assertDoesNotExist()
+            compose.onNodeWithText("单篇").assertDoesNotExist()
+            compose.onNodeWithText("系列").assertDoesNotExist()
 
-            list.performScrollToNode(hasTestTag("bookmark-pagination-single"))
-            pagination("single", "1 / 2").assertIsDisplayed()
-            pagination("single", text(R.string.bookmarks_previous_page)).assertIsNotEnabled()
-            pagination("single", text(R.string.bookmarks_next_page)).performClick()
+            list.performScrollToNode(hasText("分页测试系列 2"))
+            val first = compose.onNodeWithText("分页测试单篇 1").getUnclippedBoundsInRoot()
+            val second = compose.onNodeWithText("分页测试系列 2").getUnclippedBoundsInRoot()
+            val third = compose.onNodeWithText("分页测试单篇 3").getUnclippedBoundsInRoot()
+            assertTrue(first.top < second.top && second.top < third.top)
+
+            fun pagination(label: String) = compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag("bookmark-pagination")))
+            list.performScrollToNode(hasTestTag("bookmark-pagination"))
+            pagination("1 / 2").assertIsDisplayed()
+            pagination(text(R.string.bookmarks_previous_page)).assertIsNotEnabled()
+            pagination(text(R.string.bookmarks_next_page)).performClick()
             compose.onNodeWithText("分页测试单篇 11").assertIsDisplayed()
-            pagination("single", "2 / 2").assertIsDisplayed()
-
-            list.performScrollToNode(hasTestTag("bookmark-pagination-series"))
-            pagination("series", "1 / 2").assertIsDisplayed()
-            pagination("series", text(R.string.bookmarks_next_page)).performClick()
-            compose.onNodeWithText("分页测试系列 11").assertIsDisplayed()
-            pagination("series", "2 / 2").assertIsDisplayed()
-            list.performScrollToNode(hasTestTag("bookmark-pagination-single"))
-            pagination("single", "2 / 2").assertIsDisplayed()
+            compose.onNodeWithText("分页测试系列 2").assertDoesNotExist()
+            pagination("2 / 2").assertIsDisplayed()
+            pagination(text(R.string.bookmarks_next_page)).assertIsNotEnabled()
         } finally {
             appCall { books.forEach { reader.removeBookmark(it.id) } }
             database.close()
