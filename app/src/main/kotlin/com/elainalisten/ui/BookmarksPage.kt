@@ -1,8 +1,5 @@
 package com.elainalisten.ui
 
-import android.net.Uri
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,18 +12,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -36,9 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,10 +38,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.elainalisten.R
 import com.elainalisten.data.Bookmark
 import com.elainalisten.data.BookmarkFolder
-import com.elainalisten.data.NovelTags
 import com.elainalisten.data.PixivCatalog
 import com.elainalisten.article.PixivNovel
 import com.elainalisten.article.PixivEntry
+import com.elainalisten.browser.WebAddress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.elainalisten.playback.ReadingViewModel
@@ -69,9 +61,13 @@ internal fun BookmarksPage(
     val allBookmarks by reading.bookmarks.collectAsStateWithLifecycle()
     val bookmarks = allBookmarks.filterNot(Bookmark::isWebsite)
     val folders by reading.folders.collectAsStateWithLifecycle()
+    LaunchedEffect(reading) { reading.backfillLibraryCovers() }
     var query by rememberSaveable { mutableStateOf("") }
     var expanded by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
+    var singlePage by rememberSaveable(query, filter) { mutableStateOf(0) }
+    var seriesPage by rememberSaveable(query, filter) { mutableStateOf(0) }
+    val list = rememberLazyListState()
     var removing by remember { mutableStateOf<Bookmark?>(null) }
     var moving by remember { mutableStateOf<Bookmark?>(null) }
     var renaming by remember { mutableStateOf<Bookmark?>(null) }
@@ -107,6 +103,16 @@ internal fun BookmarksPage(
     val blocked = catalogs.values.filter { catalog ->
         catalog.failed.isNotEmpty() && catalog.id !in groups && filter == null && catalog.title.contains(term, ignoreCase = true)
     }
+    val singles = visible.filter { episodes[PixivNovel.novelId(it.url)] == null }
+    val series = (visible.mapNotNull { episodes[PixivNovel.novelId(it.url)]?.first } + blocked).distinctBy(PixivCatalog::id)
+    val singleIndex = singlePage.coerceIn(0, lastBookmarkPage(singles.size))
+    val seriesIndex = seriesPage.coerceIn(0, lastBookmarkPage(series.size))
+    val shownSingles = singles.drop(singleIndex * bookmarkPageSize).take(bookmarkPageSize)
+    val shownSeries = series.drop(seriesIndex * bookmarkPageSize).take(bookmarkPageSize)
+    LaunchedEffect(singleIndex, seriesIndex) {
+        singlePage = singleIndex
+        seriesPage = seriesIndex
+    }
 
     fun resume(bookmark: Bookmark) {
         if (reading.restoreBookmark(bookmark)) onOpenPlayer()
@@ -116,11 +122,13 @@ internal fun BookmarksPage(
         BookmarkCard(bookmark, number, Bookmark.workKey(bookmark.id, bookmark.url) in queuedWorks,
             onOpenOriginal = { onOpenOriginal(bookmark) }, onResume = { resume(bookmark) },
             onMove = { moving = bookmark }, onRename = { renaming = bookmark },
-            onQueue = { onAddQueue(bookmark) }, onRemove = { removing = bookmark })
+            onQueue = { onAddQueue(bookmark) }, onRemove = { removing = bookmark },
+            onRefreshCover = { bookmark.url?.let(reading::refreshLibraryCover) })
     }
 
     LazyColumn(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().testTag("bookmark-list"),
+        state = list,
         contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -161,39 +169,61 @@ internal fun BookmarksPage(
             }
             Text(stringResource(empty))
         }
-        val emitted = mutableSetOf<String>()
-        visible.forEach { bookmark ->
-            val catalog = episodes[PixivNovel.novelId(bookmark.url)]?.first
-            if (catalog == null) {
-                item(key = bookmark.id) { card(bookmark, null) }
-            } else if (emitted.add(catalog.id)) {
+        if (singles.isNotEmpty()) {
+            item(key = "single-heading") { Text(stringResource(R.string.bookmarks_single_section), style = MaterialTheme.typography.titleSmall) }
+            items(shownSingles, key = Bookmark::id) { card(it, null) }
+            item(key = "single-pagination") {
+                BookmarkPagination(singleIndex, lastBookmarkPage(singles.size), "single") { page ->
+                    singlePage = page
+                    list.requestScrollToItem(1)
+                }
+            }
+        }
+        if (series.isNotEmpty()) {
+            item(key = "series-heading") { Text(stringResource(R.string.bookmarks_series_section), style = MaterialTheme.typography.titleSmall) }
+            shownSeries.forEach { catalog ->
                 val all = groups[catalog.id].orEmpty().distinctBy { PixivNovel.novelId(it.url) }
                     .sortedBy { episodes[PixivNovel.novelId(it.url)]?.second }
-                fun started(entry: Bookmark) = entry.completed || entry.positionMs > 0 || entry.chapter > 0 || entry.paragraph > 0
-                val latest = all.filter(::started).maxByOrNull(Bookmark::updatedAt)
+                val latest = all.filter { it.completed || it.positionMs > 0 || it.chapter > 0 || it.paragraph > 0 }
+                    .maxByOrNull(Bookmark::updatedAt)
                 val heard = episodes[PixivNovel.novelId(latest?.url)]?.second
                 val toResume = latest?.takeUnless(Bookmark::completed)
                     ?: all.firstOrNull { !it.completed && (episodes[PixivNovel.novelId(it.url)]?.second ?: 0) > (heard ?: 0) }
-                    ?: all.firstOrNull { !it.completed } ?: all.first()
+                    ?: all.firstOrNull { !it.completed } ?: all.firstOrNull()
+                val cover = all.firstOrNull { it.coverUrl != null } ?: all.firstOrNull()
                 val open = catalog.id in expanded
                 item(key = "series-${catalog.id}") {
                     val total = all.sumOf { it.characterCount?.toLong() ?: 0L }
                         .takeIf { all.any { it.characterCount != null } }
-                    SeriesBookmarkHeader(catalog, heard, all.count(Bookmark::completed), total, open,
-                        onToggle = { expanded = ArrayList(if (open) expanded - catalog.id else expanded + catalog.id) },
-                        onResume = { resume(toResume) }, onShowFailures = { onShowFailures(catalog.id) })
+                    val failureAction = if (catalog.failed.isEmpty()) emptyArray() else arrayOf(
+                        LibraryMenuAction(R.string.series_show_failures) { onShowFailures(catalog.id) },
+                    )
+                    LibraryCard(catalog.title, total, cover?.coverUrl, cover?.coverAttemptedAt,
+                        onClick = { if (toResume != null) resume(toResume) else onShowFailures(catalog.id) },
+                        modifier = Modifier.testTag("bookmark-series-${catalog.id}")) {
+                        LibraryCardMenu("bookmark-series-actions-${catalog.id}",
+                            LibraryMenuAction(R.string.bookmarks_resume, enabled = toResume != null) { toResume?.let(::resume) },
+                            LibraryMenuAction(if (open) R.string.series_collapse else R.string.series_expand, enabled = all.isNotEmpty()) {
+                                expanded = ArrayList(if (open) expanded - catalog.id else expanded + catalog.id)
+                            },
+                            LibraryMenuAction(R.string.cover_refresh, enabled = cover?.url != null) {
+                                cover?.url?.let(reading::refreshLibraryCover)
+                            },
+                            *failureAction)
+                    }
                 }
                 if (open) {
                     items(all.filter { matches(it) || catalog.title.contains(term, ignoreCase = true) },
-                        key = Bookmark::id) { entry ->
-                        card(entry, episodes[PixivNovel.novelId(entry.url)]?.second)
-                    }
+                        key = Bookmark::id) { entry -> card(entry, episodes[PixivNovel.novelId(entry.url)]?.second) }
                 }
             }
-        }
-        items(blocked, key = { "failed-series-${it.id}" }) { catalog ->
-            SeriesBookmarkHeader(catalog, null, 0, null, expanded = false, onToggle = { onShowFailures(catalog.id) },
-                onResume = null, onShowFailures = { onShowFailures(catalog.id) })
+            item(key = "series-pagination") {
+                BookmarkPagination(seriesIndex, lastBookmarkPage(series.size), "series") { page ->
+                    seriesPage = page
+                    val heading = if (shownSingles.isEmpty()) 1 else shownSingles.size + 3
+                    list.requestScrollToItem(heading)
+                }
+            }
         }
     }
     renaming?.let { bookmark ->
@@ -244,32 +274,21 @@ internal fun BookmarksPage(
     }
 }
 
+private const val bookmarkPageSize = 10
+
+private fun lastBookmarkPage(count: Int) = (count - 1).coerceAtLeast(0) / bookmarkPageSize
+
 @Composable
-private fun SeriesBookmarkHeader(
-    catalog: PixivCatalog, heard: Int?, completed: Int, characterCount: Long?, expanded: Boolean,
-    onToggle: () -> Unit, onResume: (() -> Unit)?, onShowFailures: () -> Unit,
-) {
-    OutlinedCard(Modifier.fillMaxWidth().testTag("bookmark-series-${catalog.id}")) {
-        Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(start = 14.dp, end = 10.dp, top = 10.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text(catalog.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val progress = when {
-                    completed == catalog.entries.size -> stringResource(R.string.series_progress_complete, completed)
-                    heard == null -> stringResource(R.string.series_progress_new, catalog.entries.size)
-                    else -> stringResource(R.string.series_progress_heard, catalog.entries.size, heard)
-                }
-                val details = if (onResume == null) progress else "$progress · ${characterCountLabel(characterCount)}"
-                Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Icon(painterResource(R.drawable.ic_chevron), stringResource(if (expanded) R.string.series_collapse else R.string.series_expand),
-                Modifier.rotate(if (expanded) -90f else 90f))
+private fun BookmarkPagination(page: Int, lastPage: Int, tag: String, onPage: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().testTag("bookmark-pagination-$tag"),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { onPage(page - 1) }, enabled = page > 0) {
+            Text(stringResource(R.string.bookmarks_previous_page))
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.End) {
-            if (catalog.failed.isNotEmpty()) {
-                TextButton(onClick = onShowFailures) { Text(stringResource(R.string.series_import_failed, catalog.failed.size)) }
-            }
-            if (onResume != null) TextButton(onClick = onResume) { Text(stringResource(R.string.bookmarks_resume)) }
+        Text(stringResource(R.string.bookmarks_page_number, page + 1, lastPage + 1),
+            modifier = Modifier.padding(horizontal = 8.dp))
+        TextButton(onClick = { onPage(page + 1) }, enabled = page < lastPage) {
+            Text(stringResource(R.string.bookmarks_next_page))
         }
     }
 }
@@ -277,61 +296,22 @@ private fun SeriesBookmarkHeader(
 @Composable
 private fun BookmarkCard(
     bookmark: Bookmark, number: Int?, queued: Boolean, onOpenOriginal: () -> Unit, onResume: () -> Unit,
-    onMove: () -> Unit, onRename: () -> Unit, onQueue: () -> Unit, onRemove: () -> Unit,
+    onMove: () -> Unit, onRename: () -> Unit, onQueue: () -> Unit, onRemove: () -> Unit, onRefreshCover: () -> Unit,
 ) {
-    var menu by remember { mutableStateOf(false) }
     val title = bookmark.displayName ?: if (number == null) bookmark.title
         else stringResource(R.string.series_episode_title, number, bookmark.title)
-    val compact = number != null
-    val metadata = if (compact) {
-        when {
-            bookmark.completed -> stringResource(R.string.queue_completed)
-            bookmark.positionMs > 0 || bookmark.chapter > 0 || bookmark.paragraph > 0 ->
-                stringResource(R.string.bookmark_position, bookmark.chapter + 1, bookmark.paragraph + 1)
-            else -> stringResource(R.string.bookmark_unstarted)
-        }
-    } else {
-        bookmark.url?.let { Uri.parse(it).host?.removePrefix("www.") } ?: stringResource(R.string.bookmark_local)
-    }
-    val count = characterCountLabel(bookmark.characterCount?.toLong())
-    val tags by produceState(emptyList(), bookmark.title, bookmark.displayName, bookmark.article) {
-        value = withContext(Dispatchers.Default) { NovelTags.tagsFor(bookmark) }
-    }
-    OutlinedCard(onClick = onOpenOriginal, modifier = Modifier.fillMaxWidth()
-        .padding(start = if (compact) 12.dp else 0.dp)
-        .testTag("bookmark-card-${bookmark.id}")) {
-        Row(Modifier.fillMaxWidth().padding(start = if (compact) 10.dp else 14.dp, end = 4.dp,
-            top = if (compact) 8.dp else 3.dp, bottom = if (compact) 8.dp else 0.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(title, style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (compact) "$count · $metadata" else "$metadata · $count",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (tags.isNotEmpty()) Text(tags.joinToString(" · "),
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (compact) TextButton(onClick = onResume) {
-                Text(stringResource(R.string.bookmarks_resume), style = MaterialTheme.typography.labelSmall)
-            }
-            Box {
-                IconButton(onClick = { menu = true }, modifier = Modifier.testTag("bookmark-actions-${bookmark.id}")) {
-                    Icon(painterResource(R.drawable.ic_more), stringResource(R.string.bookmark_actions))
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.folder_move)) }, onClick = { menu = false; onMove() })
-                    DropdownMenuItem(text = { Text(stringResource(if (queued) R.string.queue_item_added else R.string.queue_add)) },
-                        enabled = !queued, onClick = { menu = false; onQueue() })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.bookmark_rename)) }, onClick = { menu = false; onRename() })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.bookmarks_remove)) }, onClick = { menu = false; onRemove() })
-                }
-            }
-        }
-        if (!compact) TextButton(onClick = onResume, Modifier.align(Alignment.End).padding(end = 6.dp)) {
-            Text(stringResource(R.string.bookmarks_resume))
-        }
+    LibraryCard(title, bookmark.characterCount?.toLong(), bookmark.coverUrl, bookmark.coverAttemptedAt,
+        onClick = onResume, modifier = Modifier.testTag("bookmark-card-${bookmark.id}")) {
+        LibraryCardMenu("bookmark-actions-${bookmark.id}",
+            LibraryMenuAction(R.string.bookmarks_resume, onClick = onResume),
+            LibraryMenuAction(R.string.read_original, onClick = onOpenOriginal),
+            LibraryMenuAction(R.string.cover_refresh, enabled = bookmark.url?.let(WebAddress::isAllowed) == true,
+                onClick = onRefreshCover),
+            LibraryMenuAction(R.string.folder_move, onClick = onMove),
+            LibraryMenuAction(if (queued) R.string.queue_item_added else R.string.queue_add, !queued, onQueue),
+            LibraryMenuAction(R.string.bookmark_rename, onClick = onRename),
+            LibraryMenuAction(R.string.bookmarks_remove, onClick = onRemove),
+        )
     }
 }
 

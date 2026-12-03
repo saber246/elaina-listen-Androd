@@ -28,10 +28,12 @@ import com.elainalisten.browser.WebAddress
 import com.elainalisten.browser.BrowserSession
 import com.elainalisten.data.Bookmark
 import com.elainalisten.data.BookmarkDatabase
+import com.elainalisten.data.LibraryCover
 import com.elainalisten.data.PixivCatalog
 import com.elainalisten.data.BookmarkFolder
 import com.elainalisten.data.QueueEntry
 import com.elainalisten.data.ReadingResume
+import com.elainalisten.data.fetchOpenGraphCover
 import com.elainalisten.tts.AppSpeech
 import com.elainalisten.tts.AzureDownloads
 import com.elainalisten.tts.AzurePartRecovery
@@ -49,6 +51,7 @@ import com.elainalisten.tts.VoicePreferences
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.util.concurrent.TimeUnit
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -111,6 +114,9 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
     private val queueDao = database.queue()
     private val catalogDao = database.pixivCatalogs()
     private val bookmarkWrite = Mutex()
+    private val coverLookup = Mutex()
+    private var coverBackfill: Job? = null
+    private val coverImages get() = (application as ElainaApplication).coverImages
     val bookmarks = bookmarkDao.observe().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     private val settings = application.getSharedPreferences("reading", android.content.Context.MODE_PRIVATE)
     val folders = bookmarkDao.observeFolders().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -874,6 +880,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
             0, 0, 0, 0, 0, voicePreferences.defaultVoice.id, state.value.speed, System.currentTimeMillis(),
             segmentLength = segmentLength.value, characterCount = article.characterCount,
         )
+        val cover = libraryCover(article.sourceUrl)
         return bookmarkWrite.withLock {
             val existing = findExistingBookmark(bookmark.id, bookmark.url)
             if (item != null || existing == null || (article.pixivFull && !existing.hasFullPixiv())) {
@@ -882,10 +889,69 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                     characterCount = bookmark.characterCount,
                 ) else bookmark
                 bookmarkDao.insert(content.copy(id = existing?.id ?: bookmark.id, folderId = existing?.folderId,
-                    displayName = existing?.displayName, completed = content.completed || existing?.completed == true))
+                    displayName = existing?.displayName, completed = content.completed || existing?.completed == true,
+                    coverUrl = existing?.coverUrl ?: cover?.coverUrl,
+                    coverAttemptedAt = existing?.coverAttemptedAt ?: cover?.coverAttemptedAt))
             }
             existing?.id ?: bookmark.id
         }
+    }
+
+    fun backfillLibraryCovers() {
+        if (coverBackfill?.isActive == true) return
+        coverBackfill = viewModelScope.launch {
+            while (true) {
+                val sources = bookmarkDao.missingCovers(coverRetryBefore(), limit = 5)
+                if (sources.isEmpty()) break
+                for (source in sources) libraryCover(source)
+                delay(300)
+            }
+        }
+    }
+
+    fun refreshLibraryCover(source: String) {
+        viewModelScope.launch { libraryCover(source, refresh = true) }
+    }
+
+    suspend fun previewCover(source: String): LibraryCover = bookmarkDao.findCover(source) ?: resolveCover(source)
+
+    private fun coverRetryBefore() = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(7)
+
+    private suspend fun libraryCover(source: String?, refresh: Boolean = false): LibraryCover? {
+        if (source == null) return null
+        return coverLookup.withLock {
+            val cached = bookmarkDao.findCover(source)?.takeIf {
+                !refresh && (it.coverUrl != null || (it.coverAttemptedAt ?: 0) > coverRetryBefore())
+            }
+            val cover = cached ?: resolveCover(source)
+            val attemptedAt = checkNotNull(cover.coverAttemptedAt)
+            bookmarkWrite.withLock {
+                database.withTransaction {
+                    bookmarkDao.updateCover(source, cover.coverUrl, attemptedAt)
+                    queueDao.updateCover(source, cover.coverUrl, attemptedAt)
+                }
+            }
+            cover
+        }
+    }
+
+    private suspend fun resolveCover(source: String): LibraryCover {
+        val attemptedAt = System.currentTimeMillis()
+        val cover = if (!WebAddress.isAllowed(source)) null else withTimeoutOrNull(8_000) {
+            val tabs = (application as ElainaApplication).tabs.items
+            val id = PixivNovel.novelId(source)
+            val url = if (id == null) {
+                tabs.firstOrNull { it.state.url.substringBefore('#') == source.substringBefore('#') }
+                    ?.readOpenGraphCover(source) ?: fetchOpenGraphCover(source)
+            } else {
+                val detail = tabs.firstOrNull { PixivNovel.novelId(it.state.url) == id && !it.state.loading && it.state.error == null }
+                val pixiv = tabs.firstOrNull { PixivNovel.isOrigin(it.state.url) && !it.state.loading && it.state.error == null }
+                if (detail != null) detail.readPixivCover(id)
+                else pixiv?.readPixivCover(id) ?: withTemporaryPixiv(PixivNovel.url(id)) { it.readPixivCover(id) }
+            }
+            url?.takeIf { coverImages.load(it, attemptedAt) }
+        }
+        return LibraryCover(cover, attemptedAt)
     }
 
     private suspend fun backfillCharacterCounts() {
@@ -981,7 +1047,8 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
     suspend fun addToQueue(article: ReadableArticle): Int {
         if (article.incomplete) return 0
         val entry = withContext(Dispatchers.Default) { QueueEntry.fromArticle(article) }
-        return appendNewQueueEntries(listOf(entry))
+        val cover = libraryCover(article.sourceUrl)
+        return appendNewQueueEntries(listOf(entry.copy(coverUrl = cover?.coverUrl, coverAttemptedAt = cover?.coverAttemptedAt)))
     }
 
     suspend fun addPixivSeries(id: String, currentArticle: ReadableArticle? = null): Int? {
@@ -1229,7 +1296,8 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                     if (existing != null && (article.pixivFull || PixivNovel.novelId(article.sourceUrl) == null ||
                             !existing.hasFullPixiv())) {
                         bookmarkDao.checkpoint(item.copy(id = existing.id, folderId = existing.folderId,
-                            displayName = existing.displayName, completed = existing.completed || item.completed))
+                            displayName = existing.displayName, completed = existing.completed || item.completed,
+                            coverUrl = existing.coverUrl, coverAttemptedAt = existing.coverAttemptedAt))
                     }
                 }
             }

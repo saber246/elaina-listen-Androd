@@ -3,12 +3,54 @@ package com.elainalisten.browser
 import com.elainalisten.article.PixivEntry
 import com.elainalisten.article.PixivNovel
 import com.elainalisten.article.ReadableArticle
+import java.net.URI
 import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 internal class PixivPageReader(private val evaluate: suspend (String) -> JSONObject?) {
+    suspend fun cover(id: String, onDetail: Boolean): String? {
+        val safeId = PixivNovel.validId(id) ?: return null
+        if (onDetail) {
+            evaluate("""
+                (() => {
+                    if (!['https://www.pixiv.net', 'https://pixiv.net'].includes(location.origin)) return null;
+                    const meta = document.querySelector('meta[name="meta-preload-data"],meta#meta-preload-data');
+                    if (!meta || meta.content.length > 5500000) return null;
+                    try {
+                        return {coverUrl: JSON.parse(meta.content).novel?.['$safeId']?.coverUrl};
+                    } catch (_) { return null; }
+                })()
+            """.trimIndent())?.optString("coverUrl")?.takeIf(::isCoverUrl)?.let { return it }
+        }
+        response("/ajax/novel/$safeId")?.optJSONObject("body")?.optString("coverUrl")
+            ?.takeIf(::isCoverUrl)?.let { return it }
+        if (!onDetail) return null
+        return evaluate("""
+            (() => {
+                if (!['https://www.pixiv.net', 'https://pixiv.net'].includes(location.origin)) return null;
+                for (const img of document.images) {
+                    try {
+                        if (img.closest('header, nav, aside, footer')) continue;
+                        const src = img.currentSrc || img.getAttribute('src') || img.getAttribute('data-src');
+                        if (!src) continue;
+                        const url = new URL(src, location.href);
+                        if (url.protocol === 'https:' &&
+                            (url.origin === location.origin || url.hostname.endsWith('.pximg.net')) &&
+                            !/\/(?:user-profile|profile|common|logo|favicon|emoji)[\/_\-.]|\.ico$/i.test(url.pathname)) {
+                            return {coverUrl: url.href};
+                        }
+                    } catch (_) {}
+                }
+                return null;
+            })()
+        """.trimIndent())?.optString("coverUrl")?.takeIf(::isCoverUrl)
+    }
+
+    private fun isCoverUrl(url: String): Boolean = WebAddress.isAllowed(url) &&
+        (PixivNovel.isOrigin(url) || URI(url).host.endsWith(".pximg.net", ignoreCase = true))
+
     suspend fun novel(id: String, usePreload: Boolean): ReadableArticle? {
         val safeId = PixivNovel.validId(id) ?: return null
         if (usePreload) {

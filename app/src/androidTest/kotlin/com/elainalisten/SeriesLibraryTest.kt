@@ -13,16 +13,20 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.lifecycleScope
 import com.elainalisten.article.PixivNovel
+import com.elainalisten.article.PixivSeries
 import com.elainalisten.article.Chapter
 import com.elainalisten.article.ReadableArticle
 import com.elainalisten.data.Bookmark
 import com.elainalisten.data.BookmarkDatabase
 import com.elainalisten.data.QueueEntry
+import com.elainalisten.tts.Voice
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -56,11 +60,12 @@ class SeriesLibraryTest {
                 assertEquals(null, database.queue().find(link.id)?.characterCount)
             }
             compose.onNodeWithTag("home-bookmarks").performClick()
-            compose.onNodeWithText("example.test · 1.2 万字").assertIsDisplayed()
+            compose.onNodeWithText("1.2 万字").assertIsDisplayed()
+            compose.onNodeWithText("example.test · 1.2 万字").assertDoesNotExist()
             compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
             compose.onNodeWithTag("home-queue").performClick()
             compose.onNodeWithText("1.2 万字").assertIsDisplayed()
-            compose.onNodeWithText("字数待获取").assertExists()
+            compose.onNode(hasTestTag("queue-${link.id}") and hasText("字数待获取")).assertExists()
         } finally {
             appCall {
                 reader.removeBookmark(id)
@@ -109,14 +114,12 @@ class SeriesLibraryTest {
             compose.runOnIdle { app.browser.view().loadDataWithBaseURL(url, fixture, "text/html", "UTF-8", url) }
             awaitText(R.string.bookmarks_save_series)
             compose.waitUntil(timeoutMillis = 15_000) { reader.catalogs.value[series]?.entries?.size == 3 }
-            appCall {
-                val original = checkNotNull(PixivNovel.parse(firstId, first))
-                val alias = original.copy(sourceUrl = "https://www.pixiv.net/en/novel/show.php?id=$firstId&from=series")
-                assertEquals(firstKey, reader.putBookmark(alias))
-                assertEquals(1, reader.addToQueue(alias))
-                assertEquals(0, reader.addToQueue(original))
-                assertEquals(1, reader.addPixivSeries(series))
-            }
+            val original = checkNotNull(PixivNovel.parse(firstId, first))
+            val alias = original.copy(sourceUrl = "https://www.pixiv.net/en/novel/show.php?id=$firstId&from=series")
+            assertEquals(firstKey, appCall { reader.putBookmark(alias) })
+            assertEquals(1, appCall { reader.addToQueue(alias) })
+            assertEquals(0, appCall { reader.addToQueue(original) })
+            assertEquals(1, appCall { reader.addPixivSeries(series) })
             compose.onNodeWithText(text(R.string.bookmarks_save_series)).performClick()
             compose.waitUntil(timeoutMillis = 15_000) {
                 reader.seriesImports.value.isEmpty() && reader.catalogs.value[series]?.failed == setOf(tenthId)
@@ -138,19 +141,20 @@ class SeriesLibraryTest {
 
             compose.onNodeWithTag("tab-home").performClick()
             compose.onNodeWithTag("home-bookmarks").performClick()
+            val list = compose.onNodeWithTag("bookmark-list")
+            list.performScrollToNode(hasTestTag("bookmark-series-$series"))
             compose.onNodeWithText("1 · 开场").assertDoesNotExist()
-            compose.onNode(hasText(text(R.string.bookmarks_resume)) and hasAnyAncestor(hasTestTag("bookmark-series-$series")))
-                .performClick()
+            compose.onNodeWithTag("bookmark-series-$series").performClick()
             compose.waitUntil(timeoutMillis = 15_000) { PixivNovel.novelId(reader.state.value.article?.sourceUrl) == firstId }
             compose.runOnIdle { reader.pause() }
             compose.onNodeWithTag("tab-home").performClick()
             compose.onNodeWithTag("home-bookmarks").performClick()
-            compose.onNodeWithText(title).performClick()
-            compose.onNodeWithText("1 · 开场").assertIsDisplayed()
-            compose.onNodeWithText("2 · 中场").assertIsDisplayed()
-            compose.onNodeWithText("10 · 尾声").assertIsDisplayed()
-            val openingY = compose.onNodeWithText("1 · 开场").fetchSemanticsNode().boundsInRoot.top
-            val tenthY = compose.onNodeWithText("10 · 尾声").fetchSemanticsNode().boundsInRoot.top
+            list.performScrollToNode(hasTestTag("bookmark-series-actions-$series"))
+            compose.onNodeWithTag("bookmark-series-actions-$series").performClick()
+            compose.onNodeWithText(text(R.string.series_expand)).performClick()
+            list.performScrollToNode(hasText("1 · 开场"))
+            list.performScrollToNode(hasText("10 · 尾声"))
+            list.performScrollToNode(hasText("2 · 中场"))
             compose.onNodeWithTag("bookmark-actions-$secondKey").performClick()
             compose.onNodeWithText(text(R.string.bookmark_rename)).performClick()
             compose.onNode(hasSetTextAction() and hasText(text(R.string.bookmark_display_name)))
@@ -158,9 +162,9 @@ class SeriesLibraryTest {
             compose.onNodeWithText(text(R.string.folder_save)).performClick()
             val renamed = compose.onNodeWithText("改名后仍在第二话")
             renamed.assertIsDisplayed()
-            assertTrue(renamed.fetchSemanticsNode().boundsInRoot.top in openingY..tenthY)
             assertEquals("改名后仍在第二话", appCall { database.bookmarks().find(secondKey)?.displayName })
-            renamed.performClick()
+            compose.onNodeWithTag("bookmark-actions-$secondKey").performClick()
+            compose.onNodeWithText(text(R.string.read_original)).performClick()
             compose.onNodeWithTag("article-actions").assertIsDisplayed()
             compose.onNodeWithText(text(R.string.queue_item_added)).assertIsNotEnabled()
             compose.onNodeWithText(text(R.string.bookmarks_saved)).assertIsNotEnabled()
@@ -177,6 +181,52 @@ class SeriesLibraryTest {
                     database.openHelper.writableDatabase.execSQL("DELETE FROM pixiv_catalogs WHERE id = ?", arrayOf(series))
                 }
             }
+            database.close()
+        }
+    }
+
+    @Test
+    fun singlesAndSeriesHaveIndependentTenItemPages() {
+        val reader = compose.activity.reading
+        val database = BookmarkDatabase.open(compose.activity)
+        val now = System.currentTimeMillis()
+        fun bookmark(index: Int, series: Boolean): Bookmark {
+            val title = "分页测试${if (series) "篇目" else "单篇"} $index"
+            val article = ReadableArticle(title, if (series) PixivNovel.url((632100 + index).toString()) else null,
+                listOf(Chapter(title, listOf("窗外落下细雨。"))),
+                pixivSeries = if (series) PixivSeries((632200 + index).toString(), "分页测试系列 $index", null, 1) else null)
+            return Bookmark(Bookmark.idFor(article), title, article.sourceUrl, Bookmark.encodeArticle(article),
+                0, 0, 0, 0, 0, Voice.Matcha.id, 1f, now - index,
+                characterCount = article.characterCount, coverAttemptedAt = now)
+        }
+        val books = (1..11).flatMap { listOf(bookmark(it, false), bookmark(it, true)) }
+        try {
+            appCall {
+                books.drop(1).forEach { database.bookmarks().insert(it) }
+                reader.putBookmark(books.first().readArticle())
+            }
+            compose.onNodeWithTag("home-bookmarks").performClick()
+            compose.onNodeWithText(text(R.string.bookmarks_search)).performTextInput("分页测试")
+            val list = compose.onNodeWithTag("bookmark-list")
+            fun pagination(section: String, label: String) = compose.onNode(hasText(label) and
+                hasAnyAncestor(hasTestTag("bookmark-pagination-$section")))
+
+            list.performScrollToNode(hasTestTag("bookmark-pagination-single"))
+            pagination("single", "1 / 2").assertIsDisplayed()
+            pagination("single", text(R.string.bookmarks_previous_page)).assertIsNotEnabled()
+            pagination("single", text(R.string.bookmarks_next_page)).performClick()
+            compose.onNodeWithText("分页测试单篇 11").assertIsDisplayed()
+            pagination("single", "2 / 2").assertIsDisplayed()
+
+            list.performScrollToNode(hasTestTag("bookmark-pagination-series"))
+            pagination("series", "1 / 2").assertIsDisplayed()
+            pagination("series", text(R.string.bookmarks_next_page)).performClick()
+            compose.onNodeWithText("分页测试系列 11").assertIsDisplayed()
+            pagination("series", "2 / 2").assertIsDisplayed()
+            list.performScrollToNode(hasTestTag("bookmark-pagination-single"))
+            pagination("single", "2 / 2").assertIsDisplayed()
+        } finally {
+            appCall { books.forEach { reader.removeBookmark(it.id) } }
             database.close()
         }
     }

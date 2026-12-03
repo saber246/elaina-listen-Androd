@@ -5,6 +5,7 @@ import android.content.MutableContextWrapper
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import com.elainalisten.browser.BrowserTabs
+import com.elainalisten.data.CoverImages
 import com.elainalisten.mcp.McpActions
 import com.elainalisten.mcp.McpBridge
 import com.elainalisten.playback.ReadingViewModel
@@ -21,6 +22,7 @@ open class ElainaApplication : Application() {
     internal val tabs by lazy { BrowserTabs(browserContext) }
     internal val browser get() = tabs.current
     internal val downloads by lazy { AzureDownloads(this, speech) }
+    internal val coverImages by lazy { CoverImages(this) }
     internal val reading by lazy {
         ViewModelProvider.create(models, ViewModelProvider.AndroidViewModelFactory.getInstance(this))
             .get(ReadingViewModel::class)

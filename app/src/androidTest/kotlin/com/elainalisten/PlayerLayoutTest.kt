@@ -1,6 +1,7 @@
 package com.elainalisten
 
 import android.graphics.Bitmap
+import android.content.res.Configuration
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -43,6 +44,10 @@ class PlayerLayoutTest {
             val toggle = compose.onNodeWithTag("player-toggle")
             val dock = compose.onNodeWithTag("player-dock")
             val seek = compose.onNodeWithTag("player-progress")
+            val landscape = compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val cover = compose.onNodeWithTag("player-cover").getUnclippedBoundsInRoot()
+            assertEquals(if (landscape) 64f else 180f, (cover.right - cover.left).value, 1f)
+            assertEquals(if (landscape) 86f else 240f, (cover.bottom - cover.top).value, 1f)
             toggle.assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
             seek.assertIsDisplayed()
 

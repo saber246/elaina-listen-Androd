@@ -1,5 +1,6 @@
 package com.elainalisten.ui
 
+import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,12 +34,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -50,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.elainalisten.R
 import com.elainalisten.data.Bookmark
+import com.elainalisten.data.LibraryCover
 import com.elainalisten.article.Chapter
 import com.elainalisten.article.ReadableArticle
 import com.elainalisten.playback.ReadingProblem
@@ -89,8 +93,19 @@ internal fun PlayerPage(
     }
 
     val bookmarks by reading.bookmarks.collectAsStateWithLifecycle()
+    val queue by reading.queue.collectAsStateWithLifecycle()
     val work = Bookmark.workKey(state.bookmarkId ?: Bookmark.idFor(article), article.sourceUrl)
     val saved = bookmarks.firstOrNull { !it.isWebsite && Bookmark.workKey(it.id, it.url) == work }
+    val queued = queue.firstOrNull { it.id == state.queueEntryId || Bookmark.workKey(it.id, it.sourceUrl) == work }
+    val storedCover = if (queued?.coverUrl != null && (saved?.coverUrl == null || state.queueEntryId == queued.id)) {
+        LibraryCover(queued.coverUrl, queued.coverAttemptedAt)
+    } else saved?.coverUrl?.let { LibraryCover(it, saved.coverAttemptedAt) }
+    val source = article.sourceUrl.takeIf { saved?.coverAttemptedAt == null && queued?.coverAttemptedAt == null }
+    val preview by produceState<Pair<String, LibraryCover?>?>(null, source, storedCover) {
+        value = source?.takeIf { storedCover == null }?.let { it to reading.previewCover(it) }
+    }
+    val cover = storedCover ?: preview?.takeIf { it.first == source }?.second
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val hasFullText = remember(saved?.article, article.pixivFull) {
         saved != null && (!article.pixivFull || saved.hasFullPixiv())
     }
@@ -120,15 +135,15 @@ internal fun PlayerPage(
                     Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = gutter, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            article.title,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        PlaybackStatus(state)
+                    if (landscape) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            CoverImage(cover?.coverUrl, cover?.coverAttemptedAt, Modifier.size(64.dp, 86.dp).testTag("player-cover"))
+                            PlayerTitle(article.title, state, Modifier.weight(1f))
+                        }
+                    } else {
+                        CoverImage(cover?.coverUrl, cover?.coverAttemptedAt,
+                            Modifier.align(Alignment.CenterHorizontally).size(180.dp, 240.dp).testTag("player-cover"))
+                        PlayerTitle(article.title, state)
                     }
                     if (state.azureProblem == AzureSpeechException.Reason.Credentials) {
                         TextButton(onClick = onOpenAzure) { Text(stringResource(R.string.azure_title)) }
@@ -163,6 +178,15 @@ internal fun PlayerPage(
                 reading.selectChapter(it)
             },
         )
+    }
+}
+
+@Composable
+private fun PlayerTitle(title: String, state: ReadingState, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
+            maxLines = 3, overflow = TextOverflow.Ellipsis)
+        PlaybackStatus(state)
     }
 }
 

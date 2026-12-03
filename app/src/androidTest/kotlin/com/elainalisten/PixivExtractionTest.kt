@@ -88,6 +88,23 @@ class PixivExtractionTest {
         assertNull(PixivNovel.novelId("https://www.pixiv.net/novel/show.php?id=$id&id=3"))
     }
 
+    @Test
+    fun coverPrefersPreloadThenAjaxThenTheFirstPixivDetailImage() = runBlocking {
+        val id = "410005"
+        val preloadUrl = "https://i.pximg.net/novel-cover/preload.jpg"
+        val ajaxUrl = "https://i.pximg.net/novel-cover/ajax.jpg"
+        val preload = JSONObject().put("novel", JSONObject().put(id, JSONObject().put("coverUrl", preloadUrl)))
+        val ajax = """{"error":false,"body":{"coverUrl":"$ajaxUrl"}}"""
+        val images = """<main><img src="https://outside.test/cover.jpg">
+            <img src="http://i.pximg.net/insecure.jpg"><img src="https://i.pximg.net/user-profile/avatar.jpg">
+            <img src="/detail.jpg"><img src="/later.jpg"></main>"""
+        withBrowser(id, "<meta name='meta-preload-data' content='$preload'>$images", ajax) {
+            assertEquals(preloadUrl, it.readPixivCover(id))
+        }
+        withBrowser(id, images, ajax) { assertEquals(ajaxUrl, it.readPixivCover(id)) }
+        withBrowser(id, images) { assertEquals("https://www.pixiv.net/detail.jpg", it.readPixivCover(id)) }
+    }
+
     private fun record(id: String, text: String) = JSONObject().put("id", id).put("title", "测试小说").put("content", text)
 
     private suspend fun withBrowser(
@@ -108,7 +125,9 @@ class PixivExtractionTest {
                     (ajax ?: """{"error":true}""").byteInputStream())
                 "https://www.pixiv.net/ajax/novel/series/73001/content_titles" ->
                     WebResourceResponse("application/json", "utf-8", catalog.byteInputStream())
-                else -> null
+                else -> if (request.url.path?.endsWith(".jpg") == true) {
+                    WebResourceResponse("image/jpeg", null, byteArrayOf().inputStream())
+                } else null
             }
         }
         try {

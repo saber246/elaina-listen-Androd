@@ -48,6 +48,8 @@ internal data class Bookmark(
     val displayName: String? = null,
     @ColumnInfo(defaultValue = "0") val completed: Boolean = false,
     val characterCount: Int? = null,
+    val coverUrl: String? = null,
+    val coverAttemptedAt: Long? = null,
 ) {
     fun readArticle(): ReadableArticle = decodeArticle(title, url, article)
 
@@ -146,6 +148,22 @@ internal interface BookmarkDao {
     @Query("UPDATE bookmarks SET characterCount = :count WHERE id = :id AND characterCount IS NULL")
     suspend fun backfillCharacterCount(id: String, count: Int)
 
+    @Query("""SELECT url FROM (
+        SELECT url, coverUrl, coverAttemptedAt FROM bookmarks WHERE isWebsite = 0
+        UNION ALL SELECT COALESCE(sourceUrl, snapshotUrl), coverUrl, coverAttemptedAt FROM listening_queue
+        ) WHERE url LIKE 'https://%' AND coverUrl IS NULL AND (coverAttemptedAt IS NULL OR coverAttemptedAt <= :retryBefore)
+        GROUP BY url ORDER BY MIN(COALESCE(coverAttemptedAt, 0)), url LIMIT :limit""")
+    suspend fun missingCovers(retryBefore: Long, limit: Int): List<String>
+
+    @Query("""SELECT coverUrl, coverAttemptedAt FROM (
+        SELECT coverUrl, coverAttemptedAt FROM bookmarks WHERE url = :url AND isWebsite = 0
+        UNION ALL SELECT coverUrl, coverAttemptedAt FROM listening_queue WHERE COALESCE(sourceUrl, snapshotUrl) = :url
+        ) WHERE coverAttemptedAt IS NOT NULL ORDER BY coverUrl IS NULL, coverAttemptedAt DESC LIMIT 1""")
+    suspend fun findCover(url: String): LibraryCover?
+
+    @Query("UPDATE bookmarks SET coverUrl = :cover, coverAttemptedAt = :attemptedAt WHERE url = :url AND isWebsite = 0")
+    suspend fun updateCover(url: String, cover: String?, attemptedAt: Long)
+
     @Query("SELECT id, url FROM bookmarks WHERE isWebsite = 0 AND url LIKE '%pixiv.net/%'")
     suspend fun pixivKeys(): List<BookmarkKey>
 
@@ -204,11 +222,11 @@ internal interface BookmarkDao {
 internal data class BookmarkKey(val id: String, val url: String?)
 
 @Database(entities = [Bookmark::class, BookmarkFolder::class, ReadingResume::class, QueueEntry::class, QueueCursor::class,
-    StoredPixivCatalog::class], version = 7,
+    StoredPixivCatalog::class], version = 8,
     exportSchema = true, autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
-        AutoMigration(from = 6, to = 7),
+        AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8),
     ])
 internal abstract class BookmarkDatabase : RoomDatabase() {
     abstract fun bookmarks(): BookmarkDao

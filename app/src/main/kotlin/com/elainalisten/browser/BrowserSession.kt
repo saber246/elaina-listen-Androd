@@ -38,6 +38,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 
@@ -226,6 +227,25 @@ internal class BrowserSession(
 
     suspend fun readPixivCatalog(id: String, includeUnavailable: Boolean = false): List<PixivEntry>? =
         pixivReader(state)?.catalog(id, includeUnavailable)
+
+    suspend fun readPixivCover(id: String): String? {
+        val page = state
+        return pixivReader(page)?.cover(id, onDetail = PixivNovel.novelId(page.url) == id)
+    }
+
+    suspend fun readOpenGraphCover(source: String): String? {
+        val current = webView ?: return null
+        val page = state
+        if (page.loading || page.url.substringBefore('#') != source.substringBefore('#')) return null
+        val result = evaluate(current, page, """
+            Array.from(document.querySelectorAll('meta[property="og:image"][content]'), meta => {
+                try { return meta.content.trim() ? new URL(meta.content, document.baseURI).href : null; }
+                catch (_) { return null; }
+            }).slice(0, 20)
+        """.trimIndent()) ?: return null
+        val urls = JSONTokener(result).nextValue() as? JSONArray ?: return null
+        return (0 until urls.length()).firstNotNullOfOrNull { urls.optString(it).takeIf(WebAddress::isAllowed) }
+    }
 
     private fun pixivReader(page: BrowserState): PixivPageReader? {
         val current = webView ?: return null

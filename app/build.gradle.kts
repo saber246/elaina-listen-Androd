@@ -158,6 +158,7 @@ dependencies {
     implementation(files(prepareMatcha.flatMap { it.runtime }).builtBy(prepareMatcha))
     coreLibraryDesugaring(libs.android.desugar.nio)
     implementation(libs.jsoup)
+    implementation(libs.coil.compose)
     implementation(libs.guava)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))

@@ -147,6 +147,8 @@ class WebsiteLibraryTest {
                 assertEquals(4, saved.paragraph)
                 assertEquals(4_500L, saved.positionMs)
                 assertNull(saved.characterCount)
+                assertNull(saved.coverUrl)
+                assertNull(saved.coverAttemptedAt)
                 assertEquals(1.25f, saved.speed, 0.001f)
             } finally { migrated.close() }
         } finally { context.deleteDatabase(name) }

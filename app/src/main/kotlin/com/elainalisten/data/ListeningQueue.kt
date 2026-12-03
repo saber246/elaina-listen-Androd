@@ -31,6 +31,8 @@ internal data class QueueEntry(
     val segmentLength: Int = 80,
     val completed: Boolean = false,
     val characterCount: Int? = null,
+    val coverUrl: String? = null,
+    val coverAttemptedAt: Long? = null,
 ) {
     fun resumeBookmark(voice: Voice, currentSpeed: Float, length: Int): Bookmark? {
         val encoded = snapshot ?: return null
@@ -65,6 +67,8 @@ internal data class QueueRow(
     val completed: Boolean,
     val sourceUrl: String?,
     val characterCount: Int?,
+    val coverUrl: String?,
+    val coverAttemptedAt: Long?,
 )
 
 @Entity(tableName = "listening_queue_cursor")
@@ -72,7 +76,7 @@ internal data class QueueCursor(@PrimaryKey val slot: Int = 0, val entryId: Stri
 
 @Dao
 internal interface ListeningQueueDao {
-    @Query("SELECT id, title, position, chapter, paragraph, positionMs, completed, sourceUrl, characterCount FROM listening_queue ORDER BY position, id")
+    @Query("SELECT id, title, position, chapter, paragraph, positionMs, completed, COALESCE(sourceUrl, snapshotUrl) AS sourceUrl, characterCount, coverUrl, coverAttemptedAt FROM listening_queue ORDER BY position, id")
     fun observe(): Flow<List<QueueRow>>
 
     @Query("SELECT entryId FROM listening_queue_cursor WHERE slot = 0")
@@ -89,6 +93,9 @@ internal interface ListeningQueueDao {
 
     @Query("UPDATE listening_queue SET characterCount = :count WHERE id = :id AND characterCount IS NULL AND snapshot IS NOT NULL")
     suspend fun backfillCharacterCount(id: String, count: Int)
+
+    @Query("UPDATE listening_queue SET coverUrl = :cover, coverAttemptedAt = :attemptedAt WHERE COALESCE(sourceUrl, snapshotUrl) = :url")
+    suspend fun updateCover(url: String, cover: String?, attemptedAt: Long)
 
     @Query("SELECT EXISTS(SELECT 1 FROM listening_queue WHERE id = :id)")
     suspend fun contains(id: String): Boolean
@@ -151,7 +158,7 @@ internal interface ListeningQueueDao {
         return true
     }
 
-    @Query("SELECT id, title, position, chapter, paragraph, positionMs, completed, sourceUrl, characterCount FROM listening_queue ORDER BY position, id")
+    @Query("SELECT id, title, position, chapter, paragraph, positionMs, completed, sourceUrl, characterCount, coverUrl, coverAttemptedAt FROM listening_queue ORDER BY position, id")
     suspend fun ordered(): List<QueueRow>
 
     @Query("UPDATE listening_queue SET position = :position WHERE id = :id")
