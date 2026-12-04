@@ -3,6 +3,8 @@ package com.elainalisten
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -10,7 +12,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.elainalisten.article.ArticleExtractor
+import com.elainalisten.data.Bookmark
 import com.elainalisten.data.Recommendation
+import com.elainalisten.ui.FavoritesPage
 import com.elainalisten.ui.RecommendationsPage
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.awaitCancellation
@@ -30,7 +34,7 @@ class RecommendationsTest {
     }
 
     @Test
-    fun homeListsLikedBookmarksAndLetsYouUnlikeThem() {
+    fun homeRetainsLikesAfterBookmarkRemovalAndLetsYouUnlikeThem() {
         val reading = compose.activity.reading
         val article = checkNotNull(ArticleExtractor.fromText("听见远处的海浪。", "喜欢回归测试"))
         val id = runBlocking { reading.putBookmark(article) }
@@ -39,17 +43,42 @@ class RecommendationsTest {
             compose.onNodeWithTag("home-bookmarks").performClick()
             compose.onNodeWithTag("bookmark-actions-$id").performClick()
             compose.onNodeWithText(text(R.string.favorites_add)).performClick()
-            compose.waitUntil(timeoutMillis = 10_000) { reading.bookmarks.value.any { it.id == id && it.likedAt != null } }
+            compose.waitUntil(timeoutMillis = 10_000) { reading.favorites.value.any { it.bookmark.id == id } }
+            compose.onNodeWithTag("bookmark-actions-$id").performClick()
+            compose.onNodeWithText(text(R.string.bookmarks_remove)).performClick()
+            compose.onNode(hasText(text(R.string.bookmarks_remove)) and hasClickAction()).performClick()
+            compose.waitUntil(timeoutMillis = 10_000) { reading.bookmarks.value.none { it.id == id } }
             compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
             compose.onNodeWithTag("home-favorites").performScrollTo().performClick()
             compose.onNodeWithTag("favorite-card-$id").assertIsDisplayed()
+            compose.onNodeWithText(text(R.string.favorites_unlistened)).assertIsDisplayed()
+            compose.onNodeWithTag("favorite-actions-$id").performClick()
+            compose.onNodeWithText(text(R.string.read_original)).performClick()
+            compose.onNodeWithText(article.title).assertIsDisplayed()
+            compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
             compose.onNodeWithTag("favorite-actions-$id").performClick()
             compose.onNodeWithText(text(R.string.favorites_remove)).performClick()
-            compose.waitUntil(timeoutMillis = 10_000) { reading.bookmarks.value.any { it.id == id && it.likedAt == null } }
+            compose.waitUntil(timeoutMillis = 10_000) { reading.favorites.value.none { it.bookmark.id == id } }
             compose.onNodeWithTag("favorite-card-$id").assertDoesNotExist()
         } finally {
+            val leftover = reading.favorites.value.firstOrNull { it.bookmark.id == id }
+            leftover?.let { reading.setBookmarkLiked(it.bookmark, false) }
             runBlocking { reading.removeBookmark(id) }
         }
+    }
+
+    @Test
+    fun favoritesDisplayElapsedMinutesAndCompletion() {
+        val partial = Bookmark("partial", "部分听过", null, "{}", 0, 0, 0, 0, 180_000,
+            "matcha", 1f, 0, likedAt = 1)
+        val finished = partial.copy(id = "finished", title = "听完的作品", completed = true)
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                MaterialTheme { FavoritesPage(listOf(partial, finished), {}, {}, {}) }
+            }
+        }
+        compose.onNodeWithText(compose.activity.getString(R.string.favorites_listened_minutes, 3)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.favorites_listened)).assertIsDisplayed()
     }
 
     @Test

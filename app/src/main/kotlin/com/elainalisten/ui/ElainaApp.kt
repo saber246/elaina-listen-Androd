@@ -111,6 +111,7 @@ internal fun ElainaApp(
     val catalogs by reading.catalogs.collectAsStateWithLifecycle()
     val imports by reading.seriesImports.collectAsStateWithLifecycle()
     val allBookmarks by reading.bookmarks.collectAsStateWithLifecycle()
+    val allFavorites by reading.favorites.collectAsStateWithLifecycle()
     val allQueue by reading.queue.collectAsStateWithLifecycle()
     val recommendationLibrary = reading.recommendationLibrary
     val recommendationState = remember { RecommendationViewState() }
@@ -132,6 +133,11 @@ internal fun ElainaApp(
         allBookmarks.filterNot(Bookmark::isWebsite).associateBy { Bookmark.workKey(it.id, it.url) }
     }
     val savedWorks = bookmarksByWork.keys
+    val favorites = remember(allFavorites, bookmarksByWork) {
+        allFavorites.associate { favorite ->
+            favorite.workKey to (bookmarksByWork[favorite.workKey]?.let(favorite::withBookmarkDetails) ?: favorite.bookmark)
+        }
+    }
     val queueByWork = remember(allQueue) { allQueue.associateBy { Bookmark.workKey(it.id, it.sourceUrl) } }
     val queuedWorks = queueByWork.keys
     var pendingRemoval by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
@@ -558,7 +564,7 @@ internal fun ElainaApp(
                 }
             }
             composable(Destination.Interests.route) {
-                LaunchedEffect(allBookmarks, allQueue) { recommendationLibrary.refresh(allBookmarks, allQueue) }
+                LaunchedEffect(allBookmarks, allFavorites, allQueue) { recommendationLibrary.refresh(allBookmarks, allQueue) }
                 InterestsPage(interestTags,
                     onEdit = { original, tag, weight ->
                         scope.launch { recommendationLibrary.editInterest(original, tag, weight) }
@@ -568,12 +574,12 @@ internal fun ElainaApp(
             }
             composable(Destination.Recommendations.route) {
                 val workTags by recommendationLibrary.workTags.collectAsStateWithLifecycle(initialValue = emptyList())
-                LaunchedEffect(allBookmarks, allQueue) { recommendationLibrary.refresh(allBookmarks, allQueue) }
+                LaunchedEffect(allBookmarks, allFavorites, allQueue) { recommendationLibrary.refresh(allBookmarks, allQueue) }
                 val pendingTags = remember(bookmarksByWork, workTags) {
                     missingPixivTagIds(bookmarksByWork.values.map(Bookmark::url),
                         workTags.associateBy { it.workKey }).size
                 }
-                RecommendationsPage(bookmarksByWork.isNotEmpty(), interestTags.filter { it.blocked }.map { it.tag }.toSet(),
+                RecommendationsPage(bookmarksByWork.isNotEmpty() || favorites.isNotEmpty(), interestTags.filter { it.blocked }.map { it.tag }.toSet(),
                     onInterests = { open(Destination.Interests) },
                     onOpen = { url -> if (tabs.current.open(url)) open(Destination.Browser) },
                     onFeedback = recommendationLibrary::respond,
@@ -581,17 +587,21 @@ internal fun ElainaApp(
                     pendingPixivTags = pendingTags,
                     backfill = novelRecommendations::backfillPixivTags,
                     onBlock = { recommendationLibrary.updateInterest(it, blocked = true) },
-                    excluded = remember(allBookmarks, allQueue) {
-                        (allBookmarks.mapNotNull { it.url } + allQueue.mapNotNull { it.sourceUrl })
+                    excluded = remember(allBookmarks, favorites, allQueue) {
+                        (allBookmarks.mapNotNull(Bookmark::url) + favorites.values.mapNotNull(Bookmark::url) +
+                            allQueue.mapNotNull { it.sourceUrl })
                             .filter(WebAddress::isAllowed).map(RecommendationRank::key).toSet()
                     },
-                    search = { batch, notice -> novelRecommendations.search(allBookmarks, allQueue, catalogs, tabs.items.map { it.state.url }, batch, notice) })
+                    search = { batch, notice ->
+                        novelRecommendations.search(allBookmarks, favorites.values.toList(), allQueue, catalogs,
+                            tabs.items.map { it.state.url }, batch, notice)
+                    })
             }
             composable(Destination.Favorites.route) {
-                FavoritesPage(allBookmarks,
+                FavoritesPage(favorites.values.toList(),
                     onResume = { if (reading.restoreBookmark(it)) select(Destination.Player) },
                     onOpenOriginal = { savedArticleId = it.id; open(Destination.SavedArticle) },
-                    onUnlike = { reading.setBookmarkLiked(it.id, false) })
+                    onUnlike = { reading.setBookmarkLiked(it, false) })
             }
             composable(Destination.ReadingArticle.route) {
                 val state by reading.state.collectAsStateWithLifecycle()
@@ -610,10 +620,10 @@ internal fun ElainaApp(
                 }
             }
             composable(Destination.Bookmarks.route) {
-                BookmarksPage(reading, catalogs, queuedWorks, onOpenPlayer = { select(Destination.Player) },
+                BookmarksPage(reading, catalogs, queuedWorks, favorites.keys, onOpenPlayer = { select(Destination.Player) },
                     onOpenOriginal = { bookmark -> savedArticleId = bookmark.id; open(Destination.SavedArticle) },
                     onShowFailures = { importSeriesId = it },
-                    onSetLiked = { bookmark, liked -> reading.setBookmarkLiked(bookmark.id, liked) },
+                    onSetLiked = reading::setBookmarkLiked,
                     onEditTags = { bookmark ->
                         scope.launch {
                             val key = Bookmark.workKey(bookmark.id, bookmark.url)
@@ -633,6 +643,7 @@ internal fun ElainaApp(
             composable(Destination.SavedArticle.route) {
                 val bookmarks by reading.bookmarks.collectAsStateWithLifecycle()
                 val saved = bookmarks.firstOrNull { it.id == savedArticleId && !it.isWebsite }
+                    ?: favorites.values.firstOrNull { it.id == savedArticleId }
                 var lastSaved by remember(savedArticleId) { mutableStateOf(saved) }
                 SideEffect { if (saved != null) lastSaved = saved }
                 val record = saved ?: lastSaved

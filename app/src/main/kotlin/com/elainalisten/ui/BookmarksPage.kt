@@ -55,6 +55,7 @@ internal fun BookmarksPage(
     reading: ReadingViewModel,
     catalogs: Map<String, PixivCatalog>,
     queuedWorks: Set<String>,
+    likedWorks: Set<String>,
     onOpenPlayer: () -> Unit,
     onOpenOriginal: (Bookmark) -> Unit,
     onShowFailures: (String) -> Unit,
@@ -116,12 +117,14 @@ internal fun BookmarksPage(
     }
 
     val card: @Composable (Bookmark, Int?) -> Unit = { bookmark, number ->
-        BookmarkCard(bookmark, number, Bookmark.workKey(bookmark.id, bookmark.url) in queuedWorks,
+        val key = Bookmark.workKey(bookmark.id, bookmark.url)
+        val liked = key in likedWorks
+        BookmarkCard(bookmark, number, key in queuedWorks, liked,
             onOpenOriginal = { onOpenOriginal(bookmark) }, onResume = { resume(bookmark) },
             onMove = { moving = bookmark }, onRename = { renaming = bookmark },
             onQueue = { onAddQueue(bookmark) }, onRemove = { removing = bookmark },
             onRefreshCover = { bookmark.url?.let(reading::refreshLibraryCover) }, onEditTags = { onEditTags(bookmark) },
-            onToggleLike = { onSetLiked(bookmark, bookmark.likedAt == null) })
+            onToggleLike = { onSetLiked(bookmark, !liked) })
     }
 
     LazyColumn(
@@ -286,7 +289,7 @@ private fun BookmarkPagination(page: Int, lastPage: Int, onPage: (Int) -> Unit) 
 
 @Composable
 private fun BookmarkCard(
-    bookmark: Bookmark, number: Int?, queued: Boolean, onOpenOriginal: () -> Unit, onResume: () -> Unit,
+    bookmark: Bookmark, number: Int?, queued: Boolean, liked: Boolean, onOpenOriginal: () -> Unit, onResume: () -> Unit,
     onMove: () -> Unit, onRename: () -> Unit, onQueue: () -> Unit, onRemove: () -> Unit, onRefreshCover: () -> Unit,
     onEditTags: () -> Unit, onToggleLike: () -> Unit,
 ) {
@@ -304,7 +307,7 @@ private fun BookmarkCard(
             LibraryMenuAction(if (queued) R.string.queue_remove else R.string.queue_add, onClick = onQueue),
             LibraryMenuAction(R.string.bookmark_rename, onClick = onRename),
             LibraryMenuAction(R.string.work_tag_edit, onClick = onEditTags),
-            LibraryMenuAction(if (bookmark.likedAt == null) R.string.favorites_add else R.string.favorites_remove,
+            LibraryMenuAction(if (liked) R.string.favorites_remove else R.string.favorites_add,
                 onClick = onToggleLike),
             LibraryMenuAction(R.string.bookmarks_remove, onClick = onRemove),
         )

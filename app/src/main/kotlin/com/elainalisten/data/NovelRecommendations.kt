@@ -152,18 +152,20 @@ internal class NovelRecommendations(
 
     suspend fun search(
         bookmarks: List<Bookmark>,
+        favorites: List<Bookmark>,
         queue: List<QueueRow>,
         catalogs: Map<String, PixivCatalog>,
         usedUrls: List<String>,
         onBatch: (Int, List<Recommendation>) -> Unit,
         onNotice: (RecommendationNotice) -> Unit,
     ) = session.withLock {
-        val saved = bookmarks.filterNot { it.isWebsite }
+        val saved = (bookmarks + favorites).filterNot(Bookmark::isWebsite).distinctBy { Bookmark.workKey(it.id, it.url) }
         if (saved.isEmpty()) return@withLock
         var works = library.refresh(bookmarks, queue)
         var interests = library.readInterests()
         var top = RecommendationRank.eligible(interests)
-        val urls = (bookmarks.mapNotNull { it.url } + queue.mapNotNull { it.sourceUrl }).filter(WebAddress::isAllowed)
+        val urls = ((bookmarks + favorites).mapNotNull(Bookmark::url) + queue.mapNotNull { it.sourceUrl })
+            .filter(WebAddress::isAllowed)
         val hosts = (urls + usedUrls.filter(WebAddress::isAllowed)).map(RecommendationRank::host).toSet()
         val excluded = urls.map(RecommendationRank::key).toMutableSet()
         val now = System.currentTimeMillis()

@@ -32,6 +32,7 @@ import com.elainalisten.data.BookmarkDatabase
 import com.elainalisten.data.LibraryCover
 import com.elainalisten.data.PixivCatalog
 import com.elainalisten.data.BookmarkFolder
+import com.elainalisten.data.FavoriteWork
 import com.elainalisten.data.QueueEntry
 import com.elainalisten.data.RecommendationLibrary
 import com.elainalisten.data.ReadingResume
@@ -122,6 +123,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
     private var coverBackfill: Job? = null
     private val coverImages get() = (application as ElainaApplication).coverImages
     val bookmarks = bookmarkDao.observe().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val favorites = bookmarkDao.observeFavorites().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     private val settings = application.getSharedPreferences("reading", android.content.Context.MODE_PRIVATE)
     val folders = bookmarkDao.observeFolders().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val resume = bookmarkDao.observeResume().stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -894,7 +896,6 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                 ) else bookmark
                 bookmarkDao.insert(content.copy(id = existing?.id ?: bookmark.id, folderId = existing?.folderId,
                     displayName = existing?.displayName, completed = content.completed || existing?.completed == true,
-                    likedAt = existing?.likedAt,
                     coverUrl = existing?.coverUrl ?: cover?.coverUrl,
                     coverAttemptedAt = existing?.coverAttemptedAt ?: cover?.coverAttemptedAt))
             }
@@ -996,12 +997,21 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         viewModelScope.launch { removeBookmark(id) }
     }
 
-    suspend fun removeBookmark(id: String): Boolean = bookmarkWrite.withLock { bookmarkDao.delete(id) != 0 }
+    suspend fun removeBookmark(id: String): Boolean = bookmarkWrite.withLock { bookmarkDao.removeBookmark(id) != 0 }
 
-    fun setBookmarkLiked(id: String, liked: Boolean) {
+    fun setBookmarkLiked(bookmark: Bookmark, liked: Boolean) {
         viewModelScope.launch {
             bookmarkWrite.withLock {
-                bookmarkDao.setLiked(id, if (liked) System.currentTimeMillis() else null)
+                val key = Bookmark.workKey(bookmark.id, bookmark.url)
+                if (!liked) {
+                    bookmarkDao.unlike(key)
+                } else {
+                    val current = bookmarkDao.find(bookmark.id)?.takeUnless(Bookmark::isWebsite) ?: return@withLock
+                    if (bookmarkDao.findFavorite(key) == null) {
+                        bookmarkDao.saveFavorite(FavoriteWork(key,
+                            current.copy(likedAt = System.currentTimeMillis())))
+                    }
+                }
             }
         }
     }
@@ -1179,7 +1189,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
             bookmarkWrite.withLock {
                 database.withTransaction {
                     bookmarkDao.pixivKeys().filter { Bookmark.workKey(it.id, it.url) in works }
-                        .forEach { bookmarkDao.delete(it.id) }
+                        .forEach { bookmarkDao.removeBookmark(it.id) }
                 }
             }
         }
@@ -1331,20 +1341,22 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         viewModelScope.launch {
             bookmarkWrite.withLock {
                 val queueId = reading.queueId?.takeIf { queueDao.contains(it) }
+                val key = Bookmark.workKey(item.id, item.url)
                 database.withTransaction {
                     bookmarkDao.putResume(ReadingResume(bookmark = item, queueEntryId = queueId))
                     if (queueId != null) queueDao.checkpoint(queueId, item.chapter, item.paragraph, item.part,
                         item.offsetMs, item.positionMs, item.voiceId, item.speed, item.segmentLength)
+                    if (!article.incomplete) bookmarkDao.checkpointFavorite(key, item.chapter, item.paragraph, item.part,
+                        item.offsetMs, item.positionMs, item.voiceId, item.speed, item.segmentLength, item.updatedAt,
+                        item.completed, item.article, item.characterCount, article.pixivFull)
                 }
-                val key = Bookmark.workKey(item.id, item.url)
                 if (!article.incomplete && bookmarks.value.any { Bookmark.workKey(it.id, it.url) == key }) {
                     val existing = findExistingBookmark(item.id, item.url)
                     if (existing != null && (article.pixivFull || PixivNovel.novelId(article.sourceUrl) == null ||
                             !existing.hasFullPixiv())) {
                         bookmarkDao.checkpoint(item.copy(id = existing.id, folderId = existing.folderId,
                             displayName = existing.displayName, completed = existing.completed || item.completed,
-                            coverUrl = existing.coverUrl, coverAttemptedAt = existing.coverAttemptedAt,
-                            likedAt = existing.likedAt))
+                            coverUrl = existing.coverUrl, coverAttemptedAt = existing.coverAttemptedAt))
                     }
                 }
             }

@@ -22,7 +22,9 @@ internal class RecommendationLibrary(private val database: BookmarkDatabase) {
     suspend fun refresh(bookmarks: List<Bookmark>, queue: List<QueueRow>): Map<String, WorkTags> = mutex.withLock {
         val previous = dao.works().associateBy { it.workKey }
         val queued = queue.map { Bookmark.workKey(it.id, it.sourceUrl) }.toSet()
-        val works = bookmarks.filterNot(Bookmark::isWebsite).distinctBy { Bookmark.workKey(it.id, it.url) }
+        val favorites = database.bookmarks().favorites()
+        val works = (bookmarks + favorites.map(FavoriteWork::bookmark)).filterNot(Bookmark::isWebsite)
+            .distinctBy { Bookmark.workKey(it.id, it.url) }
         val rows = withContext(Dispatchers.Default) {
             works.map { bookmark ->
                 val key = Bookmark.workKey(bookmark.id, bookmark.url)
@@ -41,12 +43,10 @@ internal class RecommendationLibrary(private val database: BookmarkDatabase) {
         database.withTransaction {
             dao.putWorks(rows.filter { it != previous[it.workKey] })
             val stored = dao.interests()
-            val liked = bookmarks.filter { !it.isWebsite && it.likedAt != null }
-                .map { Bookmark.workKey(it.id, it.url) }.toSet()
+            val liked = favorites.map(FavoriteWork::workKey).toSet()
             val seeds = works.zip(rows).map { (bookmark, work) ->
                 InterestProfile.Seed(work.tags(), bookmark.completed,
-                    bookmark.completed || bookmark.positionMs > 0 || bookmark.offsetMs > 0 ||
-                        bookmark.chapter > 0 || bookmark.paragraph > 0 || bookmark.part > 0,
+                    bookmark.completed || bookmark.hasListeningProgress(),
                     work.workKey in queued, bookmark.updatedAt, work.workKey in liked)
             }
             val calculated = InterestProfile.calculate(seeds, stored, System.currentTimeMillis())

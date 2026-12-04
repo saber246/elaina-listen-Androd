@@ -59,6 +59,7 @@ internal fun LibraryCard(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     seriesDetails: String? = null,
+    status: String? = null,
     menu: @Composable () -> Unit,
 ) {
     OutlinedCard(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth()) {
@@ -79,6 +80,8 @@ internal fun LibraryCard(
                         Text(characterCountLabel(count), style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    if (status != null) Text(status, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Box(Modifier.align(Alignment.TopEnd)) { menu() }

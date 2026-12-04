@@ -50,6 +50,9 @@ class RecommendationMigrationTest {
     @Test
     fun recommendationSchemaUpgradesAndPreservesTags() = verifyUpgrade(9)
 
+    @Test
+    fun existingLikesMigrateAndKeepTheirProgressWithoutTheBookmark() = verifyUpgrade(10)
+
     private fun verifyUpgrade(version: Int) = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -75,9 +78,10 @@ class RecommendationMigrationTest {
                 db.execSQL("""INSERT INTO bookmarks
                     (id,title,article,chapter,paragraph,part,offsetMs,positionMs,voiceId,speed,updatedAt,coverUrl,coverAttemptedAt)
                     VALUES ('one','story','{}',1,2,3,4,513,'matcha',1,10,'https://example.test/cover.jpg',20)""")
-                if (version == 9) {
+                if (version >= 9) {
                     db.execSQL("INSERT INTO work_tags (workKey,pixiv,auto,manual) VALUES ('one','科幻','','悬疑')")
                 }
+                if (version == 10) db.execSQL("UPDATE bookmarks SET likedAt = 25 WHERE id = 'one'")
                 db.version = schema.getInt("version")
             }
             val db = Room.databaseBuilder(context, BookmarkDatabase::class.java, name).build()
@@ -85,12 +89,24 @@ class RecommendationMigrationTest {
                 val saved = checkNotNull(db.bookmarks().find("one"))
                 assertEquals("https://example.test/cover.jpg", saved.coverUrl)
                 assertEquals(513L, saved.positionMs)
-                assertEquals(null, saved.likedAt)
-                db.bookmarks().setLiked("one", 25)
-                assertEquals(saved.copy(likedAt = 25), db.bookmarks().find("one"))
+                if (version == 10) {
+                    val bookmarks = db.bookmarks()
+                    assertEquals(saved, bookmarks.findFavorite("one")?.bookmark)
+                    assertEquals(1, bookmarks.removeBookmark("one"))
+                    assertEquals(null, bookmarks.find("one"))
+                    assertEquals(saved, bookmarks.findFavorite("one")?.bookmark)
+                    bookmarks.checkpointFavorite("one", 1, 2, 3, 4, 180_000, "matcha", 1f, 80, 90,
+                        true, saved.article, null, false)
+                    val updated = checkNotNull(bookmarks.findFavorite("one")?.bookmark)
+                    assertEquals(180_000L, updated.positionMs)
+                    assertTrue(updated.completed)
+                } else {
+                    assertEquals(null, saved.likedAt)
+                    assertTrue(db.bookmarks().favorites().isEmpty())
+                }
                 val dao = db.recommendations()
                 assertTrue(dao.history().isEmpty())
-                if (version == 9) {
+                if (version >= 9) {
                     val tags = checkNotNull(dao.work("one"))
                     assertEquals(listOf("悬疑"), tags.tags())
                     assertEquals("科幻", tags.pixiv)
