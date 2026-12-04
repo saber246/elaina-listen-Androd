@@ -34,6 +34,10 @@ P4 至 P6 增加 Jsoup 1.24.1、NIO core library desugaring 2.1.5，以及 Andro
 
 调试 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。
 
+## Windows 一键安装到手机
+
+用 USB 数据线连接一台 ARM64 手机，解锁并允许 USB 调试。双击项目根目录的 [install-debug-to-phone.cmd](../install-debug-to-phone.cmd)，脚本会用当前源码构建并核对 ARM64 调试包，再通过 ADB 覆盖安装。终端显示 `Success` 后，可在输出中核对手机上的版本号。同签名的调试版支持保留数据升级。
+
 ## Release APK
 
 Release 使用 R8 混淆与资源压缩，并保留 Sherpa-ONNX 通过 JNI 查找的类。若要生成签名包，在用户目录下的 `.elaina-listen/release-signing.properties` 配置 `storeFile`、`storePassword`、`keyAlias` 和 `keyPassword`。`storeFile` 可以是相对配置文件目录的 PKCS12 路径。其他位置通过环境变量 `ELAINA_RELEASE_SIGNING_FILE` 指定。签名私钥和密码保存在本地。
