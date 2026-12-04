@@ -526,7 +526,7 @@ internal fun ElainaApp(
                     onOpenAzure = { open(Destination.Azure) })
             }
             composable(Destination.Queue.route) {
-                QueuePage(reading, onPlayer = { select(Destination.Player) }, onFailure = {
+                QueuePage(reading, catalogs, onPlayer = { select(Destination.Player) }, onFailure = {
                     scope.launch { snackbar.showSnackbar(resources.getString(R.string.queue_failed)) }
                 })
             }

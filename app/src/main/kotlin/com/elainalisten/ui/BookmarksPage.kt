@@ -181,12 +181,14 @@ internal fun BookmarksPage(
             item(key = "series-${catalog.id}") {
                 val total = all.sumOf { it.characterCount?.toLong() ?: 0L }
                     .takeIf { all.any { it.characterCount != null } }
+                val seriesDetails = if (catalog.id in catalogs) R.string.series_episode_count else R.string.series_saved_episode_count
                 val failureAction = if (catalog.failed.isEmpty()) emptyArray() else arrayOf(
                     LibraryMenuAction(R.string.series_show_failures) { onShowFailures(catalog.id) },
                 )
                 LibraryCard(catalog.title, total, cover?.coverUrl, cover?.coverAttemptedAt,
                     onClick = { if (all.isNotEmpty()) toggle() else onShowFailures(catalog.id) },
-                    modifier = Modifier.testTag("bookmark-series-${catalog.id}")) {
+                    modifier = Modifier.testTag("bookmark-series-${catalog.id}"),
+                    seriesDetails = stringResource(seriesDetails, catalog.entries.size)) {
                     LibraryCardMenu("bookmark-series-actions-${catalog.id}",
                         LibraryMenuAction(R.string.bookmarks_resume, enabled = toResume != null) { toResume?.let(::resume) },
                         LibraryMenuAction(if (open) R.string.series_collapse else R.string.series_expand,
@@ -309,7 +311,7 @@ private fun BookmarkCard(
         OutlinedCard(onClick = onResume, modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp).then(card)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(start = 12.dp, top = 8.dp, bottom = 8.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(characterCountLabel(count), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

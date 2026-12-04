@@ -22,13 +22,24 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.elainalisten.R
+import com.elainalisten.article.PixivNovel
 import com.elainalisten.browser.WebAddress
+import com.elainalisten.data.PixivCatalog
 import com.elainalisten.playback.ReadingViewModel
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun QueuePage(reading: ReadingViewModel, onPlayer: () -> Unit, onFailure: () -> Unit) {
+internal fun QueuePage(
+    reading: ReadingViewModel, catalogs: Map<String, PixivCatalog>, onPlayer: () -> Unit, onFailure: () -> Unit,
+) {
     val entries by reading.queue.collectAsStateWithLifecycle()
+    val seriesSizes = remember(catalogs) {
+        buildMap {
+            for (catalog in catalogs.values) {
+                for (episode in catalog.entries) put(episode.id, catalog.entries.size)
+            }
+        }
+    }
     val scope = rememberCoroutineScope()
     var opening by remember { mutableStateOf(false) }
 
@@ -71,8 +82,11 @@ internal fun QueuePage(reading: ReadingViewModel, onPlayer: () -> Unit, onFailur
                 }
             }
             itemsIndexed(entries, key = { _, item -> item.id }) { index, entry ->
+                val seriesDetails = seriesSizes[PixivNovel.novelId(entry.sourceUrl)]
+                    ?.let { stringResource(R.string.series_episode_count, it) }
                 LibraryCard(entry.title, entry.characterCount?.toLong(), entry.coverUrl, entry.coverAttemptedAt,
-                    onClick = { play(entry.id) }, modifier = Modifier.testTag("queue-${entry.id}"), enabled = !opening) {
+                    onClick = { play(entry.id) }, modifier = Modifier.testTag("queue-${entry.id}"), enabled = !opening,
+                    seriesDetails = seriesDetails) {
                     LibraryCardMenu("queue-actions-${entry.id}",
                         LibraryMenuAction(R.string.bookmarks_resume, enabled = !opening) { play(entry.id) },
                         LibraryMenuAction(R.string.queue_move_up, enabled = index > 0) { reading.moveQueueEntry(entry.id, -1) },

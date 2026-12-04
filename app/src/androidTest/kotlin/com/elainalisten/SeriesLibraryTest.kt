@@ -1,5 +1,6 @@
 package com.elainalisten
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasClickAction
@@ -18,16 +19,20 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.lifecycleScope
+import com.elainalisten.article.PixivEntry
 import com.elainalisten.article.PixivNovel
 import com.elainalisten.article.PixivSeries
 import com.elainalisten.article.Chapter
 import com.elainalisten.article.ReadableArticle
 import com.elainalisten.data.Bookmark
 import com.elainalisten.data.BookmarkDatabase
+import com.elainalisten.data.PixivCatalog
 import com.elainalisten.data.QueueEntry
 import com.elainalisten.tts.Voice
 import java.util.concurrent.atomic.AtomicReference
@@ -49,7 +54,8 @@ class SeriesLibraryTest {
         val reader = compose.activity.reading
         val database = BookmarkDatabase.open(compose.activity)
         val body = "字".repeat(12_000)
-        val article = ReadableArticle("字数收藏测试", "https://example.test/count-test",
+        val title = "收藏与听单长标题回归测试".repeat(8)
+        val article = ReadableArticle(title, "https://example.test/count-test",
             listOf(Chapter("正文", listOf(body))))
         val id = Bookmark.idFor(article)
         val link = QueueEntry.fromLink("仅链接测试", "https://example.test/count-link")
@@ -63,6 +69,7 @@ class SeriesLibraryTest {
                 assertEquals(null, database.queue().find(link.id)?.characterCount)
             }
             compose.onNodeWithTag("home-bookmarks").performClick()
+            assertTwoLineTitle(title)
             compose.onNodeWithText("1.2 万字").assertIsDisplayed()
             compose.onNodeWithText("example.test · 1.2 万字").assertDoesNotExist()
             val actions = compose.onNodeWithTag("bookmark-actions-$id")
@@ -74,6 +81,7 @@ class SeriesLibraryTest {
             compose.waitUntil(timeoutMillis = 10_000) { reader.queue.value.any { it.id == id } }
             compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
             compose.onNodeWithTag("home-queue").performClick()
+            assertTwoLineTitle(title)
             compose.onNodeWithText("1.2 万字").assertIsDisplayed()
             compose.onNode(hasTestTag("queue-${link.id}") and hasText("字数待获取")).assertExists()
         } finally {
@@ -81,6 +89,69 @@ class SeriesLibraryTest {
                 reader.removeBookmark(id)
                 database.queue().remove(id)
                 database.queue().remove(link.id)
+            }
+            database.close()
+        }
+    }
+
+    @Test
+    fun libraryAndQueueShowFullSeriesCountWhenOnlyOneEpisodeIsSaved() {
+        val activity = compose.activity
+        val app = activity.application as ElainaApplication
+        val reader = activity.reading
+        val database = BookmarkDatabase.open(activity)
+        val seriesId = "633100"
+        val episodeId = "633101"
+        val seriesTitle = "总话数显示测试"
+        val title = "测试展开的系列长标题".repeat(8)
+        val url = PixivNovel.url(episodeId)
+        val article = ReadableArticle(title, url, listOf(Chapter(title, listOf("窗外落下细雨。"))),
+            pixivSeries = PixivSeries(seriesId, seriesTitle, null, 1))
+        val id = Bookmark.idFor(article)
+        val catalog = PixivCatalog(seriesId, seriesTitle, listOf(
+            PixivEntry(episodeId, title, 1),
+            PixivEntry("633102", "下一话", 2),
+            PixivEntry("633103", "无法打开的一话", 3, available = false),
+        ))
+        val seriesHeader = "bookmark-series-$seriesId"
+        val seriesUrl = PixivNovel.seriesUrl(seriesId)
+        val fixture = """
+            <title>$seriesTitle</title><script>
+              window.fetch = async uri => {
+                const body = uri.endsWith('/content_titles') ? ${catalog.encode().entries} : {};
+                return new Response(JSON.stringify({error: false, body}));
+              };
+            </script>
+        """.trimIndent()
+        try {
+            compose.onNodeWithTag("tab-browser").performClick()
+            compose.runOnIdle { app.browser.view().loadDataWithBaseURL(seriesUrl, fixture, "text/html", "UTF-8", seriesUrl) }
+            compose.waitUntil(timeoutMillis = 15_000) { reader.catalogs.value[seriesId]?.entries?.size == 3 }
+            appCall {
+                assertEquals(id, reader.putBookmark(article))
+                assertEquals(1, reader.addToQueue(article))
+            }
+            compose.waitUntil(timeoutMillis = 10_000) {
+                reader.bookmarks.value.any { it.id == id } && reader.queue.value.any { it.id == id }
+            }
+            compose.onNodeWithTag("tab-home").performClick()
+            compose.onNodeWithTag("home-bookmarks").performClick()
+            compose.onNode(hasText("共 3 话") and hasAnyAncestor(hasTestTag(seriesHeader)),
+                useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithTag(seriesHeader).performClick()
+            assertTwoLineTitle("1 · $title")
+
+            compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
+            compose.onNodeWithTag("home-queue").performClick()
+            compose.onNode(hasText("共 3 话") and hasAnyAncestor(hasTestTag("queue-$id")),
+                useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            appCall {
+                reader.removeBookmark(id)
+                database.queue().remove(id)
+                withContext(Dispatchers.IO) {
+                    database.openHelper.writableDatabase.execSQL("DELETE FROM pixiv_catalogs WHERE id = ?", arrayOf(seriesId))
+                }
             }
             database.close()
         }
@@ -258,6 +329,8 @@ class SeriesLibraryTest {
             compose.onNodeWithText("系列").assertDoesNotExist()
 
             list.performScrollToNode(hasText("分页测试系列 2"))
+            compose.onNode(hasText("已收藏 2 话") and hasAnyAncestor(hasTestTag("bookmark-series-632202")),
+                useUnmergedTree = true).assertIsDisplayed()
             val first = compose.onNodeWithText("分页测试单篇 1").getUnclippedBoundsInRoot()
             val second = compose.onNodeWithText("分页测试系列 2").getUnclippedBoundsInRoot()
             val third = compose.onNodeWithText("分页测试单篇 3").getUnclippedBoundsInRoot()
@@ -276,6 +349,15 @@ class SeriesLibraryTest {
             appCall { books.forEach { reader.removeBookmark(it.id) } }
             database.close()
         }
+    }
+
+    private fun assertTwoLineTitle(title: String) {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(title, useUnmergedTree = true).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+        val layout = layouts.single()
+        assertEquals(2, layout.lineCount)
+        assertTrue(layout.isLineEllipsized(1))
     }
 
     private fun awaitText(id: Int) {
