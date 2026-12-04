@@ -88,10 +88,67 @@ internal enum class RecommendationNotice { SignIn, Limited, Incomplete }
 internal class NovelRecommendations(
     private val context: Context,
     private val library: RecommendationLibrary,
+    private val withPixivSession: suspend (suspend (PixivPageReader?) -> Unit) -> Unit =
+        { action -> withPixivSearchSession(context, action) },
 ) {
     private val session = Mutex()
     private var previousRequest: Long? = null
     private var previousWasWeb = false
+
+    private suspend fun paceRequest(web: Boolean) {
+        val interval = if (web || previousWasWeb) 2_000L else 800L
+        previousRequest?.let { last ->
+            delay((interval - (android.os.SystemClock.elapsedRealtime() - last)).coerceAtLeast(0))
+        }
+        previousRequest = android.os.SystemClock.elapsedRealtime()
+        previousWasWeb = web
+    }
+
+    suspend fun backfillPixivTags(onNotice: (RecommendationNotice) -> Unit) = session.withLock {
+        val ids = library.pendingPixivTagIds()
+        if (ids.isEmpty()) return@withLock
+        try {
+            withPixivSession { pixiv ->
+                if (pixiv == null) {
+                    onNotice(RecommendationNotice.SignIn)
+                    return@withPixivSession
+                }
+                for (batch in ids.chunked(5)) {
+                    try {
+                        for (id in batch) {
+                            paceRequest(web = false)
+                            if (!backfillNovel(pixiv, id)) {
+                                onNotice(RecommendationNotice.Incomplete)
+                                return@withPixivSession
+                            }
+                        }
+                    } finally {
+                        library.refreshCurrent()
+                    }
+                }
+            }
+        } catch (failure: RecommendationHttpError) {
+            onNotice(when (failure.status) {
+                401, 403 -> RecommendationNotice.SignIn
+                202, 429, 503 -> RecommendationNotice.Limited
+                else -> RecommendationNotice.Incomplete
+            })
+        }
+    }
+
+    private suspend fun backfillNovel(pixiv: PixivPageReader, id: String): Boolean {
+        val detail = try {
+            pixiv.response("/ajax/novel/$id", reportStatus = true)?.optJSONObject("body")
+        } catch (failure: RecommendationHttpError) {
+            if (failure.status !in listOf(404, 410)) throw failure
+            library.recordMetadata("pixiv:$id", emptyList(), null, null, tagsChecked = true)
+            return true
+        } ?: return false
+        if (PixivNovel.validId(detail.optString("id")) != id) return false
+        library.recordMetadata("pixiv:$id", PixivNovel.tags(detail),
+            PixivNovel.validId(detail.optString("userId")), PixivNovel.authorName(detail), tagsChecked = true)
+        return true
+    }
 
     suspend fun search(
         bookmarks: List<Bookmark>,
@@ -116,10 +173,7 @@ internal class NovelRecommendations(
 
         suspend fun <T> request(web: Boolean, block: suspend () -> T): T? {
             if (count >= 12) return null
-            val interval = if (web || previousWasWeb) 2_000L else 800L
-            previousRequest?.let { last -> delay((interval - (android.os.SystemClock.elapsedRealtime() - last)).coerceAtLeast(0)) }
-            previousRequest = android.os.SystemClock.elapsedRealtime()
-            previousWasWeb = web
+            paceRequest(web)
             count++
             return try {
                 block()
@@ -143,7 +197,7 @@ internal class NovelRecommendations(
         }
 
         try {
-            withPixivSearchSession(context) { pixiv ->
+            withPixivSession { pixiv ->
                 if (pixiv == null) onNotice(RecommendationNotice.SignIn)
                 suspend fun lookup(tags: List<String>, separator: String = " "): List<NovelCandidate> {
                     if (pixiv == null || tags.isEmpty()) return emptyList()
@@ -159,11 +213,13 @@ internal class NovelRecommendations(
                     if (pixiv == null) return
                     for (bookmark in saved.filter { item ->
                         val key = Bookmark.workKey(item.id, item.url)
-                        PixivNovel.novelId(item.url) != null && works[key]?.authorId == null
+                        PixivNovel.novelId(item.url) != null && works[key]?.authorId == null &&
+                            works[key]?.pixivTagsChecked != true
                     }.take(2)) {
                         val id = PixivNovel.novelId(bookmark.url) ?: continue
                         val detail = request(web = false) { withTimeoutOrNull(4_000) { pixiv.response("/ajax/novel/$id", reportStatus = true) } }
                             ?.optJSONObject("body") ?: continue
+                        if (PixivNovel.validId(detail.optString("id")) != id) continue
                         library.recordMetadata("pixiv:$id", PixivNovel.tags(detail),
                             PixivNovel.validId(detail.optString("userId")), PixivNovel.authorName(detail))
                     }

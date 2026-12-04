@@ -50,6 +50,7 @@ internal data class Bookmark(
     val characterCount: Int? = null,
     val coverUrl: String? = null,
     val coverAttemptedAt: Long? = null,
+    val likedAt: Long? = null,
 ) {
     fun readArticle(): ReadableArticle = decodeArticle(title, url, article)
 
@@ -183,6 +184,9 @@ internal interface BookmarkDao {
     @Update
     suspend fun checkpoint(bookmark: Bookmark)
 
+    @Query("UPDATE bookmarks SET likedAt = :likedAt WHERE id = :id AND isWebsite = 0")
+    suspend fun setLiked(id: String, likedAt: Long?)
+
     @Query("SELECT folderId FROM bookmarks WHERE id = :id")
     suspend fun folderOf(id: String): String?
 
@@ -230,15 +234,17 @@ internal data class BookmarkKey(val id: String, val url: String?)
 
 private const val coverSchemaVersion = 8
 private const val recommendationSchemaVersion = coverSchemaVersion + 1
+private const val likesSchemaVersion = recommendationSchemaVersion + 1
 
 @Database(entities = [Bookmark::class, BookmarkFolder::class, ReadingResume::class, QueueEntry::class, QueueCursor::class,
     StoredPixivCatalog::class, WorkTags::class, InterestTag::class, Recommendation::class],
-    version = recommendationSchemaVersion,
+    version = likesSchemaVersion,
     exportSchema = true, autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8),
         AutoMigration(from = coverSchemaVersion, to = recommendationSchemaVersion),
+        AutoMigration(from = recommendationSchemaVersion, to = likesSchemaVersion),
     ])
 internal abstract class BookmarkDatabase : RoomDatabase() {
     abstract fun bookmarks(): BookmarkDao

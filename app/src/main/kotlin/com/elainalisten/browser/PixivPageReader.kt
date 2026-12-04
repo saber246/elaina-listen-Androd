@@ -104,7 +104,7 @@ internal class PixivPageReader(private val evaluate: suspend (String) -> JSONObj
                         const reply = await fetch(location.origin + $target, {
                             credentials: 'same-origin', redirect: 'error', signal: controller.signal
                         });
-                        if (!reply.ok) {
+                        if (!reply.ok || reply.status === 202) {
                             window[key] = {status: reply.status};
                             return;
                         }

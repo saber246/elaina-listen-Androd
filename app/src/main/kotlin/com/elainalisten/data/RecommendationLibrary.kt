@@ -3,6 +3,7 @@ package com.elainalisten.data
 import androidx.room.withTransaction
 import com.elainalisten.article.PixivNovel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -11,6 +12,12 @@ internal class RecommendationLibrary(private val database: BookmarkDatabase) {
     private val dao = database.recommendations()
     private val mutex = Mutex()
     val interests = dao.observeInterests()
+    val workTags = dao.observeWorks()
+
+    suspend fun refreshCurrent() = refresh(database.bookmarks().observe().first(), database.queue().ordered())
+
+    suspend fun pendingPixivTagIds(): List<String> =
+        missingPixivTagIds(database.bookmarks().pixivKeys().map(BookmarkKey::url), refreshCurrent())
 
     suspend fun refresh(bookmarks: List<Bookmark>, queue: List<QueueRow>): Map<String, WorkTags> = mutex.withLock {
         val previous = dao.works().associateBy { it.workKey }
@@ -27,17 +34,20 @@ internal class RecommendationLibrary(private val database: BookmarkDatabase) {
                 val title = listOfNotNull(bookmark.title, bookmark.displayName, article?.pixivSeries?.title).joinToString(" ")
                 val automatic = NovelTags.fromArticle(title, article).filterNot { it in official }.take(8 - official.size)
                 WorkTags(key, official.packTags(), automatic.packTags(), old?.manual,
-                    article?.authorId ?: old?.authorId, article?.authorName ?: old?.authorName, fingerprint)
+                    article?.authorId ?: old?.authorId, article?.authorName ?: old?.authorName, fingerprint,
+                    pixivTagsChecked = old?.pixivTagsChecked == true)
             }
         }
         database.withTransaction {
             dao.putWorks(rows.filter { it != previous[it.workKey] })
             val stored = dao.interests()
+            val liked = bookmarks.filter { !it.isWebsite && it.likedAt != null }
+                .map { Bookmark.workKey(it.id, it.url) }.toSet()
             val seeds = works.zip(rows).map { (bookmark, work) ->
                 InterestProfile.Seed(work.tags(), bookmark.completed,
                     bookmark.completed || bookmark.positionMs > 0 || bookmark.offsetMs > 0 ||
                         bookmark.chapter > 0 || bookmark.paragraph > 0 || bookmark.part > 0,
-                    work.workKey in queued, bookmark.updatedAt)
+                    work.workKey in queued, bookmark.updatedAt, work.workKey in liked)
             }
             val calculated = InterestProfile.calculate(seeds, stored, System.currentTimeMillis())
             if (calculated.toSet() != stored.toSet()) {
@@ -72,16 +82,19 @@ internal class RecommendationLibrary(private val database: BookmarkDatabase) {
         }
     }
 
-    suspend fun recordMetadata(key: String, tags: List<String>, authorId: String?, authorName: String?) = mutex.withLock {
-        val previous = dao.works().firstOrNull { it.workKey == key } ?: WorkTags(key, "", "")
+    suspend fun recordMetadata(
+        key: String, tags: List<String>, authorId: String?, authorName: String?, tagsChecked: Boolean = false,
+    ) = mutex.withLock {
+        val previous = dao.work(key) ?: WorkTags(key, "", "")
         val official = InterestProfile.clean(tags).ifEmpty { previous.pixiv.unpackTags() }
         val auto = previous.auto.unpackTags().filterNot { it in official }.take(8 - official.size)
         dao.putWorks(listOf(previous.copy(pixiv = official.packTags(), auto = auto.packTags(),
-            authorId = authorId ?: previous.authorId, authorName = authorName ?: previous.authorName)))
+            authorId = authorId ?: previous.authorId, authorName = authorName ?: previous.authorName,
+            pixivTagsChecked = previous.pixivTagsChecked || tagsChecked)))
     }
 
     suspend fun editWork(key: String, tags: String) = mutex.withLock {
-        val previous = dao.works().firstOrNull { it.workKey == key } ?: WorkTags(key, "", "")
+        val previous = dao.work(key) ?: WorkTags(key, "", "")
         dao.putWorks(listOf(previous.copy(manual = InterestProfile.clean(tags.split(',', '，', '、', '\n')).packTags())))
     }
 

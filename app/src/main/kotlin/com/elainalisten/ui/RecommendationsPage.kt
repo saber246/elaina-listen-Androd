@@ -18,7 +18,6 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,7 +38,6 @@ import kotlinx.coroutines.launch
 
 internal class RecommendationViewState {
     var running by mutableStateOf(false)
-    var searched by mutableStateOf(false)
     var batches by mutableStateOf(emptyMap<Int, List<Recommendation>>())
     var notices by mutableStateOf(emptySet<RecommendationNotice>())
     var hidden by mutableStateOf(emptySet<String>())
@@ -55,12 +53,17 @@ internal fun RecommendationsPage(
     onBlock: suspend (String) -> Unit = {},
     excluded: Set<String> = emptySet(),
     state: RecommendationViewState = remember { RecommendationViewState() },
+    pendingPixivTags: Int = 0,
+    backfill: suspend ((RecommendationNotice) -> Unit) -> Unit = {},
     search: suspend ((Int, List<Recommendation>) -> Unit, (RecommendationNotice) -> Unit) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var job by remember { mutableStateOf<Job?>(null) }
     var pending by remember { mutableStateOf(emptySet<String>()) }
     var blockChoices by remember { mutableStateOf(emptyList<String>()) }
+    var backfillJob by remember { mutableStateOf<Job?>(null) }
+    var backfilling by remember { mutableStateOf(false) }
+    var backfillNotice by remember { mutableStateOf<RecommendationNotice?>(null) }
 
     fun respond(result: Recommendation, feedback: RecommendationFeedback) {
         if (result.workKey in pending) return
@@ -101,9 +104,8 @@ internal fun RecommendationsPage(
     }
 
     fun start() {
-        if (!hasBookmarks || state.running) return
+        if (!hasBookmarks || state.running || backfilling) return
         state.running = true
-        state.searched = true
         state.batches = emptyMap()
         state.notices = emptySet()
         state.hidden = emptySet()
@@ -119,7 +121,22 @@ internal fun RecommendationsPage(
             }
         }
     }
-    LaunchedEffect(hasBookmarks) { if (!state.searched && !state.running) start() }
+    fun startBackfill() {
+        if (backfilling || state.running || pendingPixivTags == 0) return
+        backfilling = true
+        backfillNotice = null
+        backfillJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                backfill { backfillNotice = it }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                backfillNotice = RecommendationNotice.Incomplete
+            } finally {
+                backfilling = false
+            }
+        }
+    }
 
     val headings = listOf(R.string.recommend_batch_related, R.string.recommend_batch_topics,
         R.string.recommend_batch_connections, R.string.recommend_batch_explore)
@@ -127,7 +144,9 @@ internal fun RecommendationsPage(
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             FlowRow {
-                Button(onClick = ::start, enabled = hasBookmarks && !state.running) { Text(stringResource(R.string.recommend_search)) }
+                Button(onClick = ::start, enabled = hasBookmarks && !state.running && !backfilling) {
+                    Text(stringResource(R.string.recommend_search))
+                }
                 TextButton(onClick = onInterests) { Text(stringResource(R.string.interest_title)) }
                 if (state.running) TextButton(onClick = { job?.cancel() }) { Text(stringResource(R.string.recommend_cancel)) }
             }
@@ -140,6 +159,25 @@ internal fun RecommendationsPage(
                     RecommendationNotice.Limited -> R.string.recommend_limited
                     RecommendationNotice.Incomplete -> R.string.recommend_incomplete
                 }))
+            }
+        }
+        if (pendingPixivTags > 0 || backfilling || backfillNotice != null) item(key = "pixiv-tags") {
+            Text(stringResource(if (backfilling) R.string.pixiv_tags_backfilling else R.string.pixiv_tags_pending,
+                pendingPixivTags))
+            Text(stringResource(R.string.pixiv_tags_privacy), style = MaterialTheme.typography.bodySmall)
+            backfillNotice?.let { notice ->
+                Text(stringResource(when (notice) {
+                    RecommendationNotice.SignIn -> R.string.pixiv_tags_sign_in
+                    RecommendationNotice.Limited -> R.string.pixiv_tags_limited
+                    RecommendationNotice.Incomplete -> R.string.pixiv_tags_incomplete
+                }))
+            }
+            if (backfilling) {
+                TextButton(onClick = { backfillJob?.cancel() }) { Text(stringResource(R.string.pixiv_tags_pause)) }
+            } else if (pendingPixivTags > 0) {
+                TextButton(onClick = ::startBackfill, enabled = !state.running) {
+                    Text(stringResource(R.string.pixiv_tags_backfill))
+                }
             }
         }
         state.batches.toSortedMap().forEach { (index, results) ->

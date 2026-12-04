@@ -1,10 +1,12 @@
 package com.elainalisten.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Upsert
+import com.elainalisten.article.PixivNovel
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "work_tags")
@@ -16,6 +18,7 @@ internal data class WorkTags(
     val authorId: String? = null,
     val authorName: String? = null,
     val fingerprint: String? = null,
+    @ColumnInfo(defaultValue = "0") val pixivTagsChecked: Boolean = false,
 ) {
     fun tags(): List<String> = manual?.unpackTags() ?: (pixiv.unpackTags() + auto.unpackTags()).distinct().take(8)
 }
@@ -51,10 +54,22 @@ internal data class Recommendation(
 internal fun String.unpackTags(): List<String> = lineSequence().filter(String::isNotBlank).toList()
 internal fun Iterable<String>.packTags(): String = joinToString("\n")
 
+internal fun missingPixivTagIds(urls: Iterable<String?>, works: Map<String, WorkTags>): List<String> =
+    urls.mapNotNull(PixivNovel::novelId).distinct().sorted().filter { id ->
+        val work = works["pixiv:$id"]
+        work == null || (work.pixiv.isBlank() && !work.pixivTagsChecked)
+    }
+
 @Dao
 internal interface RecommendationDao {
     @Query("SELECT * FROM work_tags")
+    fun observeWorks(): Flow<List<WorkTags>>
+
+    @Query("SELECT * FROM work_tags")
     suspend fun works(): List<WorkTags>
+
+    @Query("SELECT * FROM work_tags WHERE workKey = :key")
+    suspend fun work(key: String): WorkTags?
 
     @Upsert
     suspend fun putWorks(works: List<WorkTags>)

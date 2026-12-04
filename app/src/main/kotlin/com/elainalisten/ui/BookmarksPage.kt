@@ -60,6 +60,7 @@ internal fun BookmarksPage(
     onShowFailures: (String) -> Unit,
     onAddQueue: (Bookmark) -> Unit,
     onEditTags: (Bookmark) -> Unit,
+    onSetLiked: (Bookmark, Boolean) -> Unit,
 ) {
     val allBookmarks by reading.bookmarks.collectAsStateWithLifecycle()
     val bookmarks = allBookmarks.filterNot(Bookmark::isWebsite)
@@ -119,7 +120,8 @@ internal fun BookmarksPage(
             onOpenOriginal = { onOpenOriginal(bookmark) }, onResume = { resume(bookmark) },
             onMove = { moving = bookmark }, onRename = { renaming = bookmark },
             onQueue = { onAddQueue(bookmark) }, onRemove = { removing = bookmark },
-            onRefreshCover = { bookmark.url?.let(reading::refreshLibraryCover) }, onEditTags = { onEditTags(bookmark) })
+            onRefreshCover = { bookmark.url?.let(reading::refreshLibraryCover) }, onEditTags = { onEditTags(bookmark) },
+            onToggleLike = { onSetLiked(bookmark, bookmark.likedAt == null) })
     }
 
     LazyColumn(
@@ -286,7 +288,7 @@ private fun BookmarkPagination(page: Int, lastPage: Int, onPage: (Int) -> Unit) 
 private fun BookmarkCard(
     bookmark: Bookmark, number: Int?, queued: Boolean, onOpenOriginal: () -> Unit, onResume: () -> Unit,
     onMove: () -> Unit, onRename: () -> Unit, onQueue: () -> Unit, onRemove: () -> Unit, onRefreshCover: () -> Unit,
-    onEditTags: () -> Unit,
+    onEditTags: () -> Unit, onToggleLike: () -> Unit,
 ) {
     val title = bookmark.displayName ?: if (number == null) bookmark.title
         else stringResource(R.string.series_episode_title, number, bookmark.title)
@@ -302,6 +304,8 @@ private fun BookmarkCard(
             LibraryMenuAction(if (queued) R.string.queue_remove else R.string.queue_add, onClick = onQueue),
             LibraryMenuAction(R.string.bookmark_rename, onClick = onRename),
             LibraryMenuAction(R.string.work_tag_edit, onClick = onEditTags),
+            LibraryMenuAction(if (bookmark.likedAt == null) R.string.favorites_add else R.string.favorites_remove,
+                onClick = onToggleLike),
             LibraryMenuAction(R.string.bookmarks_remove, onClick = onRemove),
         )
     }

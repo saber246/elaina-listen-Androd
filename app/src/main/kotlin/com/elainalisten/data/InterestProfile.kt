@@ -76,13 +76,21 @@ internal object InterestProfile {
         }
     }
 
-    data class Seed(val tags: List<String>, val completed: Boolean, val heard: Boolean, val queued: Boolean, val updated: Long)
+    data class Seed(
+        val tags: List<String>,
+        val completed: Boolean,
+        val heard: Boolean,
+        val queued: Boolean,
+        val updated: Long,
+        val liked: Boolean = false,
+    )
 
     fun calculate(seeds: List<Seed>, stored: List<InterestTag>, now: Long): List<InterestTag> {
         val scores = mutableMapOf<String, Double>()
         seeds.forEach { seed ->
-            val weight = (1.0 + (if (seed.completed) .5 else 0.0) + (if (seed.heard) .3 else 0.0) +
+            val activityWeight = (1.0 + (if (seed.completed) .5 else 0.0) + (if (seed.heard) .3 else 0.0) +
                 (if (seed.queued) .2 else 0.0)) * .5.pow((now - seed.updated).coerceAtLeast(0) / (180.0 * dayMs))
+            val weight = if (seed.liked) 2 * activityWeight else activityWeight
             seed.tags.distinct().forEach { tag -> scores[tag] = scores.getOrDefault(tag, 0.0) + weight }
         }
         val previous = stored.associateBy { it.tag }

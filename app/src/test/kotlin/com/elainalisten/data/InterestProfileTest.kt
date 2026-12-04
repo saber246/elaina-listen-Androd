@@ -7,6 +7,17 @@ import org.junit.Test
 
 class InterestProfileTest {
     @Test
+    fun likingDoublesContributionAndRemovingLikeRestoresIt() {
+        val ordinary = InterestProfile.Seed(listOf("科幻"), true, true, true, 100)
+        val favorite = ordinary.copy(tags = listOf("奇幻"), liked = true)
+        val adjusted = InterestProfile.calculate(listOf(ordinary, favorite), emptyList(), 100).associateBy { it.tag }
+        assertEquals(1.0, adjusted.getValue("奇幻").weight, .0001)
+        assertEquals(.5, adjusted.getValue("科幻").weight, .0001)
+        val restored = InterestProfile.calculate(listOf(ordinary, favorite.copy(liked = false)), adjusted.values.toList(), 100)
+        assertTrue(restored.all { it.weight == 1.0 })
+    }
+
+    @Test
     fun normalizationPriorityAndEmptyManualOverride() {
         assertEquals(listOf("言情", "sf"), InterestProfile.clean(listOf(" 戀 愛 ", "ＳＦ", "sf")))
         assertEquals(listOf("奇幻", "科幻"), WorkTags("work", "奇幻", "科幻").tags())

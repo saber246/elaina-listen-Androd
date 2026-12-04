@@ -47,7 +47,7 @@ internal fun HomePage(
     onBookmarks: () -> Unit,
     onQueue: () -> Unit,
     onDownloads: () -> Unit,
-    onRecommendations: () -> Unit,
+    onFavorites: () -> Unit,
     onResume: () -> Unit,
     onOpenBrowser: () -> Unit,
     onPaste: () -> Unit,
@@ -64,8 +64,8 @@ internal fun HomePage(
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             HomeShortcut(R.drawable.ic_download, stringResource(R.string.nav_downloads), null,
                 Modifier.weight(1f).fillMaxHeight().testTag("home-downloads"), onDownloads)
-            HomeShortcut(R.drawable.ic_star, stringResource(R.string.nav_recommendations), null,
-                Modifier.weight(1f).fillMaxHeight().testTag("home-recommendations"), onRecommendations)
+            HomeShortcut(R.drawable.ic_heart, stringResource(R.string.home_favorites), null,
+                Modifier.weight(1f).fillMaxHeight().testTag("home-favorites"), onFavorites)
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.home_continue), style = MaterialTheme.typography.titleMedium)

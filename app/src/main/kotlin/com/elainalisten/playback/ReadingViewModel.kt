@@ -894,6 +894,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                 ) else bookmark
                 bookmarkDao.insert(content.copy(id = existing?.id ?: bookmark.id, folderId = existing?.folderId,
                     displayName = existing?.displayName, completed = content.completed || existing?.completed == true,
+                    likedAt = existing?.likedAt,
                     coverUrl = existing?.coverUrl ?: cover?.coverUrl,
                     coverAttemptedAt = existing?.coverAttemptedAt ?: cover?.coverAttemptedAt))
             }
@@ -996,6 +997,14 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
     }
 
     suspend fun removeBookmark(id: String): Boolean = bookmarkWrite.withLock { bookmarkDao.delete(id) != 0 }
+
+    fun setBookmarkLiked(id: String, liked: Boolean) {
+        viewModelScope.launch {
+            bookmarkWrite.withLock {
+                bookmarkDao.setLiked(id, if (liked) System.currentTimeMillis() else null)
+            }
+        }
+    }
 
     suspend fun findBookmark(id: String): Bookmark? = bookmarkDao.find(id)?.takeUnless(Bookmark::isWebsite)
 
@@ -1334,7 +1343,8 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                             !existing.hasFullPixiv())) {
                         bookmarkDao.checkpoint(item.copy(id = existing.id, folderId = existing.folderId,
                             displayName = existing.displayName, completed = existing.completed || item.completed,
-                            coverUrl = existing.coverUrl, coverAttemptedAt = existing.coverAttemptedAt))
+                            coverUrl = existing.coverUrl, coverAttemptedAt = existing.coverAttemptedAt,
+                            likedAt = existing.likedAt))
                     }
                 }
             }

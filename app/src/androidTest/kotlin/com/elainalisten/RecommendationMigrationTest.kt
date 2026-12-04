@@ -45,10 +45,15 @@ class RecommendationMigrationTest {
     }
 
     @Test
-    fun coverSchemaUpgradesAndPreservesBookmarkCoverAndProgress() = runBlocking {
+    fun coverSchemaUpgradesAndPreservesBookmarkCoverAndProgress() = verifyUpgrade(8)
+
+    @Test
+    fun recommendationSchemaUpgradesAndPreservesTags() = verifyUpgrade(9)
+
+    private fun verifyUpgrade(version: Int) = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val schema = instrumentation.context.assets.open("com.elainalisten.data.BookmarkDatabase/8.json")
+        val schema = instrumentation.context.assets.open("com.elainalisten.data.BookmarkDatabase/$version.json")
             .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
         val name = "recommendation-migration-${UUID.randomUUID()}.db"
         val file = context.getDatabasePath(name)
@@ -70,6 +75,9 @@ class RecommendationMigrationTest {
                 db.execSQL("""INSERT INTO bookmarks
                     (id,title,article,chapter,paragraph,part,offsetMs,positionMs,voiceId,speed,updatedAt,coverUrl,coverAttemptedAt)
                     VALUES ('one','story','{}',1,2,3,4,513,'matcha',1,10,'https://example.test/cover.jpg',20)""")
+                if (version == 9) {
+                    db.execSQL("INSERT INTO work_tags (workKey,pixiv,auto,manual) VALUES ('one','科幻','','悬疑')")
+                }
                 db.version = schema.getInt("version")
             }
             val db = Room.databaseBuilder(context, BookmarkDatabase::class.java, name).build()
@@ -77,8 +85,17 @@ class RecommendationMigrationTest {
                 val saved = checkNotNull(db.bookmarks().find("one"))
                 assertEquals("https://example.test/cover.jpg", saved.coverUrl)
                 assertEquals(513L, saved.positionMs)
+                assertEquals(null, saved.likedAt)
+                db.bookmarks().setLiked("one", 25)
+                assertEquals(saved.copy(likedAt = 25), db.bookmarks().find("one"))
                 val dao = db.recommendations()
                 assertTrue(dao.history().isEmpty())
+                if (version == 9) {
+                    val tags = checkNotNull(dao.work("one"))
+                    assertEquals(listOf("悬疑"), tags.tags())
+                    assertEquals("科幻", tags.pixiv)
+                    assertTrue(!tags.pixivTagsChecked)
+                }
                 dao.putWorks(listOf(WorkTags("one", "", "奇幻")))
                 dao.putInterests(listOf(InterestTag("奇幻", .8)))
                 assertEquals(listOf("奇幻"), dao.works().single().tags())

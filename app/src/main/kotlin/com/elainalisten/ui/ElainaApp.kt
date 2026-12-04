@@ -66,6 +66,7 @@ import com.elainalisten.browser.BrowserSession
 import com.elainalisten.browser.WebAddress
 import com.elainalisten.data.Bookmark
 import com.elainalisten.data.RecommendationRank
+import com.elainalisten.data.missingPixivTagIds
 import com.elainalisten.mcp.McpBridge
 import com.elainalisten.playback.ReadingViewModel
 import com.elainalisten.tts.Voice
@@ -112,7 +113,7 @@ internal fun ElainaApp(
     val allBookmarks by reading.bookmarks.collectAsStateWithLifecycle()
     val allQueue by reading.queue.collectAsStateWithLifecycle()
     val recommendationLibrary = reading.recommendationLibrary
-    var recommendationState by remember { mutableStateOf(RecommendationViewState()) }
+    val recommendationState = remember { RecommendationViewState() }
     val novelRecommendations = remember(reading) {
         com.elainalisten.data.NovelRecommendations(reading.getApplication(), recommendationLibrary)
     }
@@ -450,10 +451,7 @@ internal fun ElainaApp(
                     onBookmarks = { open(Destination.Bookmarks) },
                     onQueue = { open(Destination.Queue) },
                     onDownloads = { open(Destination.Downloads) },
-                    onRecommendations = {
-                        recommendationState = RecommendationViewState()
-                        open(Destination.Recommendations)
-                    },
+                    onFavorites = { open(Destination.Favorites) },
                     onOpenBrowser = { select(Destination.Browser) },
                     onPaste = { showInput(HomeInputMode.Text) },
                     onResume = {
@@ -569,17 +567,31 @@ internal fun ElainaApp(
                     onDelete = { tag -> scope.launch { recommendationLibrary.updateInterest(tag, deleted = true) } })
             }
             composable(Destination.Recommendations.route) {
+                val workTags by recommendationLibrary.workTags.collectAsStateWithLifecycle(initialValue = emptyList())
+                LaunchedEffect(allBookmarks, allQueue) { recommendationLibrary.refresh(allBookmarks, allQueue) }
+                val pendingTags = remember(bookmarksByWork, workTags) {
+                    missingPixivTagIds(bookmarksByWork.values.map(Bookmark::url),
+                        workTags.associateBy { it.workKey }).size
+                }
                 RecommendationsPage(bookmarksByWork.isNotEmpty(), interestTags.filter { it.blocked }.map { it.tag }.toSet(),
                     onInterests = { open(Destination.Interests) },
                     onOpen = { url -> if (tabs.current.open(url)) open(Destination.Browser) },
                     onFeedback = recommendationLibrary::respond,
                     state = recommendationState,
+                    pendingPixivTags = pendingTags,
+                    backfill = novelRecommendations::backfillPixivTags,
                     onBlock = { recommendationLibrary.updateInterest(it, blocked = true) },
                     excluded = remember(allBookmarks, allQueue) {
                         (allBookmarks.mapNotNull { it.url } + allQueue.mapNotNull { it.sourceUrl })
                             .filter(WebAddress::isAllowed).map(RecommendationRank::key).toSet()
                     },
                     search = { batch, notice -> novelRecommendations.search(allBookmarks, allQueue, catalogs, tabs.items.map { it.state.url }, batch, notice) })
+            }
+            composable(Destination.Favorites.route) {
+                FavoritesPage(allBookmarks,
+                    onResume = { if (reading.restoreBookmark(it)) select(Destination.Player) },
+                    onOpenOriginal = { savedArticleId = it.id; open(Destination.SavedArticle) },
+                    onUnlike = { reading.setBookmarkLiked(it.id, false) })
             }
             composable(Destination.ReadingArticle.route) {
                 val state by reading.state.collectAsStateWithLifecycle()
@@ -601,6 +613,7 @@ internal fun ElainaApp(
                 BookmarksPage(reading, catalogs, queuedWorks, onOpenPlayer = { select(Destination.Player) },
                     onOpenOriginal = { bookmark -> savedArticleId = bookmark.id; open(Destination.SavedArticle) },
                     onShowFailures = { importSeriesId = it },
+                    onSetLiked = { bookmark, liked -> reading.setBookmarkLiked(bookmark.id, liked) },
                     onEditTags = { bookmark ->
                         scope.launch {
                             val key = Bookmark.workKey(bookmark.id, bookmark.url)
