@@ -46,6 +46,7 @@ import com.elainalisten.tts.SpeechText
 import com.elainalisten.tts.Voice
 import com.elainalisten.tts.VoicePreferences
 import com.elainalisten.tts.MatchaPack
+import com.elainalisten.tts.MatchaSpeech
 import com.elainalisten.tts.MatchaPackMissingException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -189,7 +190,10 @@ internal fun VoicesPage(segmentLength: Int, beforePreview: suspend () -> Unit) {
                     } else {
                         TextButton(onClick = {
                             if (previewJob == null) {
-                                installed = !MatchaPack.delete(appContext)
+                                scope.launch {
+                                    downloadError = !MatchaSpeech.deletePack(appContext)
+                                    installed = MatchaPack.isInstalled(MatchaPack.directory(appContext))
+                                }
                             }
                         }) { Text(stringResource(R.string.matcha_pack_delete)) }
                     }

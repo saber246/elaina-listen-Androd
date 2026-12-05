@@ -32,7 +32,9 @@ internal object MatchaPack {
     fun directory(context: Context): File = File(context.filesDir, "voice-packs/matcha-v1")
     fun isInstalled(directory: File): Boolean = File(directory, marker).isFile &&
         files.all { File(directory, it.name).length() == it.size }
-    fun sizeBytes(context: Context): Long = directory(context).listFiles().orEmpty().sumOf(File::length)
+    fun sizeBytes(context: Context): Long = directory(context).let { root ->
+        if (isInstalled(root)) expectedBytes else 0
+    }
 
     suspend fun install(context: Context, progress: (Long, Long) -> Unit) = withContext(Dispatchers.IO) {
         val directory = directory(context)
@@ -66,8 +68,10 @@ internal object MatchaPack {
         File(directory, marker).delete()
         var removed = true
         for (entry in files) {
-            val file = File(directory, entry.name)
-            if (file.exists() && !file.delete()) removed = false
+            for (name in listOf(entry.name, "${entry.name}.part")) {
+                val file = File(directory, name)
+                if (file.exists() && !file.delete()) removed = false
+            }
         }
         return removed
     }

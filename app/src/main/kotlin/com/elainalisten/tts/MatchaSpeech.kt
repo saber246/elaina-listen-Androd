@@ -32,6 +32,14 @@ internal object MatchaSpeech {
     private var engine: OfflineTts? = null
     const val sampleRateHz = 22_050
 
+    suspend fun deletePack(context: Context): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            engine?.release()
+            engine = null
+            MatchaPack.delete(context)
+        }
+    }
+
     suspend fun synthesize(context: Context, text: String): SpeechAudio = withContext(Dispatchers.IO) {
         val job = currentCoroutineContext()
         lock.withLock {
@@ -70,7 +78,7 @@ internal object MatchaSpeech {
         val root = MatchaPack.directory(context)
         if (!MatchaPack.isInstalled(root)) throw MatchaPackMissingException()
         return OfflineTts(
-        assetManager = context.applicationContext.assets,
+        assetManager = null,
         config = OfflineTtsConfig(
             model = OfflineTtsModelConfig(
                 matcha = OfflineTtsMatchaModelConfig(
