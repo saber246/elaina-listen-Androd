@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
@@ -40,7 +41,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.elainalisten.R
+import com.elainalisten.ElainaApplication
+import com.elainalisten.ai.SavedTranslation
 import com.elainalisten.article.ReadableArticle
+import com.elainalisten.data.Bookmark
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun ArticlePage(
@@ -53,6 +60,15 @@ internal fun ArticlePage(
     showStart: Boolean = true,
     onRead: ((chapter: Int, paragraph: Int) -> Unit)? = null,
 ) {
+    val app = LocalContext.current.applicationContext as ElainaApplication
+    var workId by remember(article) { mutableStateOf<String?>(null) }
+    LaunchedEffect(article) { workId = withContext(Dispatchers.Default) { Bookmark.idFor(article) } }
+    var selection by remember(article) { mutableStateOf<TranslationTarget?>(null) }
+    var savedTranslation by remember(article) { mutableStateOf<SavedTranslation?>(null) }
+    val onlyParagraph = remember(article) {
+        article.incomplete || article.chapters.asSequence().flatMap { it.paragraphs.asSequence() }
+            .filter(String::isNotBlank).take(2).count() <= 1
+    }
     val menuLabel = stringResource(R.string.article_paragraph_menu)
     fun hasHeading(title: String) = title != article.title || article.chapters.size > 1
     val chapterStarts = remember(article) {
@@ -119,6 +135,11 @@ internal fun ArticlePage(
                         }
                     }
                 }
+                workId?.let { id ->
+                    val dao = app.database.translations()
+                    val saved by remember(id) { dao.forWork(id) }.collectAsStateWithLifecycle(emptyList())
+                    if (saved.isNotEmpty()) SavedTranslationsEntry(saved) { savedTranslation = it }
+                }
             }
         }
         article.chapters.forEachIndexed { chapterIndex, chapter ->
@@ -129,26 +150,34 @@ internal fun ArticlePage(
             }
             itemsIndexed(chapter.paragraphs, key = { index, _ -> "paragraph-$chapterIndex-$index" }) { index, paragraph ->
                 var menuOpen by remember { mutableStateOf(false) }
-                val interactions = if (onRead != null) {
-                    Modifier.pointerInput(chapterIndex, index) {
-                        detectTapGestures(onLongPress = { menuOpen = true })
-                    }.semantics {
-                        onLongClick(label = menuLabel) {
-                            menuOpen = true
-                            true
-                        }
+                val interactions = Modifier.pointerInput(chapterIndex, index) {
+                    detectTapGestures(onLongPress = { menuOpen = true })
+                }.semantics {
+                    onLongClick(label = menuLabel) {
+                        menuOpen = true
+                        true
                     }
-                } else Modifier
+                }
                 val highlight = currentSentence.takeIf { currentParagraph == (chapterIndex to index) }
                 Box {
                     ReadingParagraph(paragraph, highlight, interactions)
-                    if (onRead != null && menuOpen) {
+                    if (menuOpen) {
                         DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
+                            if (onRead != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.article_read_paragraph)) },
+                                    onClick = {
+                                        menuOpen = false
+                                        onRead(chapterIndex, index)
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.article_read_paragraph)) },
+                                text = { Text("选字并翻译") },
+                                enabled = workId != null,
                                 onClick = {
                                     menuOpen = false
-                                    onRead(chapterIndex, index)
+                                    selection = TranslationTarget(checkNotNull(workId), chapterIndex, index, paragraph, onlyParagraph)
                                 },
                             )
                         }
@@ -156,6 +185,10 @@ internal fun ArticlePage(
                 }
             }
         }
+    }
+    selection?.let { TranslationDialog(app, article, it, onClose = { selection = null }) }
+    savedTranslation?.let { saved ->
+        TranslationComparison(saved.original, saved.translation, onClose = { savedTranslation = null })
     }
 }
 

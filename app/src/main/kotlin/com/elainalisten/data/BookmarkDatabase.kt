@@ -28,6 +28,8 @@ import com.elainalisten.ai.CreativeProject
 import com.elainalisten.ai.OutlineChapter
 import com.elainalisten.ai.OutlineDao
 import com.elainalisten.ai.OutlineProject
+import com.elainalisten.ai.SavedTranslation
+import com.elainalisten.ai.TranslationDao
 import java.security.MessageDigest
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
@@ -99,6 +101,7 @@ internal data class Bookmark(
             if (article.officialTags.isNotEmpty()) stored.put("officialTags", JSONArray(article.officialTags))
             article.authorId?.let { stored.put("authorId", it) }
             article.authorName?.let { stored.put("authorName", it) }
+            article.contentRating?.let { stored.put("contentRating", it) }
             if (article.incomplete) stored.put("incomplete", true)
             if (article.pixivFull) stored.put("pixivFull", true)
             article.paginationSnapshotHash?.let { stored.put("pageHash", it) }
@@ -123,7 +126,8 @@ internal data class Bookmark(
                 saved.optJSONArray("officialTags")?.let { tags ->
                     List(tags.length()) { tags.optString(it) }.filter(String::isNotBlank)
                 }.orEmpty(), saved.optString("authorId").takeIf(String::isNotBlank),
-                saved.optString("authorName").takeIf(String::isNotBlank))
+                saved.optString("authorName").takeIf(String::isNotBlank),
+                saved.optInt("contentRating", -1).takeIf { it >= 0 })
         }
 
         private fun decodeSeries(saved: JSONObject): PixivSeries? = saved.optJSONObject("series")?.let {
@@ -314,8 +318,8 @@ internal class PreserveLikedWorks : AutoMigrationSpec {
 
 @Database(entities = [Bookmark::class, BookmarkFolder::class, ReadingResume::class, QueueEntry::class, QueueCursor::class,
     StoredPixivCatalog::class, WorkTags::class, InterestTag::class, Recommendation::class, FavoriteWork::class,
-    CreativeProject::class, OutlineProject::class, OutlineChapter::class],
-    version = 16,
+    CreativeProject::class, OutlineProject::class, OutlineChapter::class, SavedTranslation::class],
+    version = 17,
     exportSchema = true, autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
@@ -328,6 +332,7 @@ internal class PreserveLikedWorks : AutoMigrationSpec {
         AutoMigration(from = 13, to = 14),
         AutoMigration(from = 14, to = 15),
         AutoMigration(from = 15, to = 16),
+        AutoMigration(from = 16, to = 17),
     ])
 internal abstract class BookmarkDatabase : RoomDatabase() {
     abstract fun bookmarks(): BookmarkDao
@@ -336,6 +341,7 @@ internal abstract class BookmarkDatabase : RoomDatabase() {
     abstract fun recommendations(): RecommendationDao
     abstract fun creative(): CreativeDao
     abstract fun outlines(): OutlineDao
+    abstract fun translations(): TranslationDao
 
     companion object {
         fun open(context: Context): BookmarkDatabase =

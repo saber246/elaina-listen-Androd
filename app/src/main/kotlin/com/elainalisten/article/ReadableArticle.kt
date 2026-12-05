@@ -21,6 +21,7 @@ internal data class ReadableArticle(
     val officialTags: List<String> = emptyList(),
     val authorId: String? = null,
     val authorName: String? = null,
+    val contentRating: Int? = null,
 ) {
     val characterCount: Int get() = chapters.sumOf { chapter ->
         chapter.paragraphs.sumOf { it.codePointCount(0, it.length) }

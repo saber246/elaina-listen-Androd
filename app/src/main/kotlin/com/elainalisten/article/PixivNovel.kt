@@ -57,7 +57,8 @@ internal object PixivNovel {
         }
         return ReadableArticle(title, url(id), chapters, pixivSeries = series, pixivFull = true,
             officialTags = tags(record), authorId = validId(record.optString("userId")),
-            authorName = authorName(record))
+            authorName = authorName(record),
+            contentRating = record.optInt("xRestrict", -1).takeIf { it >= 0 })
     }
 
     fun authorName(record: JSONObject): String? = (record.opt("userName") as? String)

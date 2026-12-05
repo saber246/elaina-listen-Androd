@@ -28,6 +28,7 @@ internal class AiClient(
 ) {
     suspend fun complete(use: AiUse, endpoint: AiEndpoint, prompt: AiPrompt): String {
         if (!settings.enabled.value) throw AiFailure("请先开启 AI 功能。")
+        if (hasAdultRatingMarker(prompt.input)) throw AiFailure("当前没有已核实允许处理 R-18 或 R-18G 内容的接口。")
         if (endpoint != settings.endpoint(use)) throw AiFailure("服务配置已更改，请重新确认。")
         if (!endpoint.valid()) throw AiFailure("请填写有效的 HTTPS 服务地址和模型。")
         val secret = withContext(Dispatchers.IO) { settings.secret(use, endpoint) }

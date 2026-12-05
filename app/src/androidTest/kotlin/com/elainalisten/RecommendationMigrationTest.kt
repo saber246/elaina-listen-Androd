@@ -68,7 +68,13 @@ class RecommendationMigrationTest {
     fun v13UpgradeKeepsLegacyManualTagsIncludingLongNames() = verifyUpgrade(13)
 
     @Test
-    fun v14UpgradeKeepsBookmarksAndResume() = verifyUpgrade(14)
+    fun v14UpgradeKeepsBookmarksQueueAndResume() = verifyUpgrade(14)
+
+    @Test
+    fun v15UpgradeKeepsExistingDrafts() = verifyUpgrade(15)
+
+    @Test
+    fun v16UpgradeKeepsExistingChapters() = verifyUpgrade(16)
 
     @Test
     fun lateMetadataCannotReviveRemovedTagsAndPruningKeepsFeedback() = runBlocking {
@@ -132,6 +138,20 @@ class RecommendationMigrationTest {
                 db.execSQL("""INSERT INTO reading_resume
                     (slot,id,title,article,chapter,paragraph,part,offsetMs,positionMs,voiceId,speed,updatedAt)
                     VALUES (0,'resume','current story','{}',2,3,1,50,1046,'matcha',1,11)""")
+                if (version >= 14) {
+                    db.execSQL("""INSERT INTO listening_queue
+                        (id,position,title,chapter,paragraph,part,offsetMs,positionMs,voiceId,speed,segmentLength,completed)
+                        VALUES ('queued',0,'queue story',1,2,3,40,950,'matcha',1,80,0)""")
+                }
+                if (version >= 15) {
+                    db.execSQL("INSERT INTO creative_projects (id,title,body,updatedAt) VALUES ('draft','草稿','原稿',1)")
+                }
+                if (version >= 16) {
+                    db.execSQL("""INSERT INTO outline_projects (id,title,premise,characters,plan,confirmed,updatedAt)
+                        VALUES ('outline','大纲','城堡','旅人','开场',1,2)""")
+                    db.execSQL("""INSERT INTO outline_chapters (projectId,number,plan,body,summary)
+                        VALUES ('outline',0,'开场','已完成章节','前情摘要')""")
+                }
                 if (version >= 9) {
                     db.execSQL("INSERT INTO work_tags (workKey,pixiv,auto,manual) VALUES ('one','科幻','','悬疑')")
                 }
@@ -154,6 +174,17 @@ class RecommendationMigrationTest {
                 assertEquals("resume", resume.id)
                 assertEquals(2, resume.chapter)
                 assertEquals(1046L, resume.positionMs)
+                if (version >= 14) {
+                    val queued = checkNotNull(db.queue().find("queued"))
+                    assertEquals(950L, queued.positionMs)
+                    assertEquals("matcha", queued.voiceId)
+                }
+                if (version >= 15) assertEquals("原稿", db.creative().projects().first().single().body)
+                if (version >= 16) {
+                    val chapter = db.outlines().chapters("outline").first().single()
+                    assertEquals("已完成章节", chapter.body)
+                    assertEquals("前情摘要", chapter.summary)
+                }
                 if (version == 10) {
                     val bookmarks = db.bookmarks()
                     assertEquals(saved, bookmarks.findFavorite("one")?.bookmark)
