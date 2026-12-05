@@ -536,8 +536,14 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                                 }
                             }
                             val part = reading.parts[partIndex]
-                            suspend fun synthesize(text: String) =
-                                SpeechSynthesis.synthesize(application, text, reading.voice, synthesizer, reading.segmentLength)
+                            suspend fun synthesize(text: String): SpeechAudio {
+                                if (synthesizer === AppSpeech && reading.voice.isOffline) {
+                                    while (!withContext(Dispatchers.Main.immediate) { canPrefetch(reading, requestedPart) }) {
+                                        delay(250)
+                                    }
+                                }
+                                return SpeechSynthesis.synthesize(application, text, reading.voice, synthesizer, reading.segmentLength)
+                            }
 
                             val (audio, cues) = if (reading.voice.isOffline) {
                                 synthesizeOfflinePart(part, ::synthesize) { sentence, error ->
