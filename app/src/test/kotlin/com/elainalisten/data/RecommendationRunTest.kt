@@ -90,6 +90,28 @@ class RecommendationRunTest {
     }
 
     @Test
+    fun slowOffsiteProbeDoesNotHideAnotherSitesVerifiedResult() = runBlocking {
+        val surfaced = CompletableDeferred<String>()
+        val web = WebRecommendationSource(
+            discover = { listOf(WebNovelHit("慢站", "https://slow.test/chapter", ""), WebNovelHit("小说", url, "")) },
+            verify = { address ->
+                if (address == url) verifyNovelPage(PageSnapshot(url, "", story)) else awaitCancellation()
+            },
+        )
+        val job = launch {
+            RecommendationRun(RecommendationSource { _, _ -> }, web).search(
+                listOf(RecommendationBatch(1, web = "悬疑 小说", probes = 2)), ::rank,
+                { _, rows -> rows.firstOrNull()?.let { surfaced.complete(it.url) } }, {},
+            )
+        }
+        try {
+            assertEquals(url, withTimeout(1_000) { surfaced.await() })
+        } finally {
+            job.cancel()
+        }
+    }
+
+    @Test
     fun twelfthRequestReportsBudgetAndPixivCannotUseWebReservation() = runBlocking {
         var report = RecommendationReport()
         RecommendationRun(
@@ -129,16 +151,50 @@ class RecommendationRunTest {
         val interests = listOf(InterestTag("悬疑", 1.0), InterestTag("奇幻", .8), InterestTag("科幻", .5))
         val first = WorkTags("pixiv:1", "悬疑\n密林", "", authorId = "5")
         val second = WorkTags("pixiv:2", "悬疑\n密林", "", authorId = "6")
-        val works = listOf(first, second)
+        val works = listOf(first, second, WorkTags("pixiv:3", "武侠", ""))
         val plan = RecommendationPlan.build(interests, works, listOf("5", "6"), emptySet(), emptyMap(), null)
         assertEquals(listOf("悬疑", "奇幻"), plan.first().pixiv.filterIsInstance<PixivLookup.Tag>().map { it.word })
         assertEquals("密林", (plan.last().pixiv.single() as PixivLookup.Tag).word)
         assertEquals(4, plan.last().number)
-        val unsupported = RecommendationPlan.build(interests, listOf(first, first), emptyList(), emptySet(), emptyMap(), null)
+        val unsupported = RecommendationPlan.build(interests, listOf(first, first, WorkTags("pixiv:3", "武侠", "")),
+            emptyList(), emptySet(), emptyMap(), null)
         assertEquals(3, unsupported.last().number)
         val blocked = RecommendationPlan.build(interests + InterestTag("密林", 0.0, blocked = true),
             works, emptyList(), emptySet(), emptyMap(), null)
         assertEquals(3, blocked.last().number)
+    }
+
+    @Test
+    fun oneOrTwoSavedWorksUseOneTagAndOneOffsiteQuery() {
+        val interests = listOf(InterestTag("悬疑", 1.0), InterestTag("奇幻", .8), InterestTag("科幻", .5))
+        val works = listOf(WorkTags("pixiv:1", "悬疑\n奇幻", ""), WorkTags("pixiv:2", "悬疑\n奇幻", ""))
+        for (count in 1..2) {
+            val plan = RecommendationPlan.build(interests, works.take(count), listOf("5", "6"), emptySet(), emptyMap(), "1")
+            assertEquals(1, plan.flatMap { it.pixiv }.filterIsInstance<PixivLookup.Tag>().size)
+            assertEquals(1, plan.count { it.web != null })
+            assertTrue(plan.none { it.number == 4 })
+        }
+    }
+
+    @Test
+    fun configuredBatchLimitCapsOnlyDisplayedResults() {
+        val selection = RecommendationRank.select((1..4).map(::candidate), interests, emptySet(), emptySet(),
+            emptySet(), 0, 1, limit = 2)
+        assertEquals(2, selection.rows.size)
+        assertEquals(2, selection.rejected.count { it.second == RecommendationRejection.BatchLimit })
+    }
+
+    @Test
+    fun fourthBatchCountsEligibleWorksBeforeTheDisplayLimit() = runBlocking {
+        val opened = mutableListOf<Int>()
+        val engine = RecommendationRun(RecommendationSource { batch, lane ->
+            opened += batch.number
+            if (batch.number == 1) lane.emit((1..10).map(::candidate))
+        }, RecommendationSource { _, _ -> })
+        engine.search((1..4).map(::RecommendationBatch), { batch, candidates, excluded ->
+            RecommendationRank.select(candidates, interests, emptySet(), emptySet(), excluded, 0, batch, limit = 2)
+        }, { _, _ -> }, {})
+        assertEquals(listOf(1, 2, 3), opened)
     }
 
     @Test

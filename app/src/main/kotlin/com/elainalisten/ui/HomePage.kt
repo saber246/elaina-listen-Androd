@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -48,6 +49,7 @@ internal fun HomePage(
     onQueue: () -> Unit,
     onDownloads: () -> Unit,
     onFavorites: () -> Unit,
+    onRecommendations: () -> Unit,
     onResume: () -> Unit,
     onOpenBrowser: () -> Unit,
     onPaste: () -> Unit,
@@ -66,6 +68,9 @@ internal fun HomePage(
                 Modifier.weight(1f).fillMaxHeight().testTag("home-downloads"), onDownloads)
             HomeShortcut(R.drawable.ic_heart, stringResource(R.string.home_favorites), null,
                 Modifier.weight(1f).fillMaxHeight().testTag("home-favorites"), onFavorites)
+        }
+        TextButton(onClick = onRecommendations, modifier = Modifier.testTag("home-recommendations")) {
+            Text(stringResource(R.string.recommend_shortcut))
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.home_continue), style = MaterialTheme.typography.titleMedium)

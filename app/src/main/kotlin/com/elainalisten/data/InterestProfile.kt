@@ -24,6 +24,10 @@ internal object InterestProfile {
         listOf("穿越", "时间旅行", "时空穿梭"),
         listOf("重生", "重活一世", "回到过去"),
         listOf("同人", "二次创作", "二次創作", "同人文"),
+        listOf("时间循环", "時間迴圈", "時間循環", "时间回环", "タイムループ"),
+        listOf("克苏鲁", "克蘇魯", "クトゥルフ"),
+        listOf("灾后重建", "災後重建", "灾后复兴", "災後復興"),
+        listOf("群像", "群像剧", "群像劇"),
         listOf("长篇", "長篇"), listOf("中篇"), listOf("短篇"),
     )
     private val aliases = equivalents.flatMap { group -> group.map { it to group.first() } }.toMap()
@@ -33,10 +37,14 @@ internal object InterestProfile {
         "have", "will", "from", "then", "there", "would", "could", "about", "your", "just", "into", "said", "some")
 
     fun normalize(tag: String): String = Normalizer.normalize(tag, Normalizer.Form.NFKC)
-        .lowercase(Locale.ROOT).replace(separators, "").trim('#').take(60).let { aliases[it] ?: it }
+        .lowercase(Locale.ROOT).replace(separators, "").trim('#').let { aliases[it] ?: it }
+
+    fun manualInput(tag: String): String? = tag.trim().takeIf {
+        it.codePointCount(0, it.length) in 1..12 && it.none(Char::isISOControl)
+    }
 
     fun clean(tags: Iterable<String>): List<String> =
-        tags.map(::normalize).filter(String::isNotBlank).distinct().take(8)
+        tags.map(::normalize).filter { it.codePointCount(0, it.length) in 1..12 }.distinct().take(8)
 
     fun synonyms(tag: String): List<String> = equivalents.firstOrNull { it.first() == tag }?.drop(1).orEmpty()
 
@@ -95,14 +103,21 @@ internal object InterestProfile {
             }
         }
         val previous = stored.associateBy { it.tag }
-        val maximum = scores.filterKeys { previous[it]?.let { row -> row.blocked || row.deleted } != true }.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
+        val suppressed = suppressedTags(stored)
+        val maximum = scores.filterKeys { normalize(it) !in suppressed }.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
         val rows = (scores.keys + previous.keys).map { tag ->
             val row = previous[tag] ?: InterestTag(tag, 0.0)
             if (row.manual) row else row.copy(
                 weight = ((scores[tag] ?: 0.0) / maximum + row.adjustment).coerceIn(0.0, 1.0))
         }
-        val leaders = rows.filter { !it.deleted && !it.blocked && it.weight >= .15 }
+        val leaders = rows.filter { !it.deleted && !it.blocked && normalize(it.tag) !in suppressed && it.weight >= .15 }
             .sortedWith(compareByDescending<InterestTag> { it.weight }.thenBy { it.tag }).take(20)
         return (leaders + rows.filter { it.manual || it.blocked || it.deleted || it.adjustment != 0.0 }).distinctBy { it.tag }
+    }
+
+    fun suppressedTags(tags: List<InterestTag>): Set<String> {
+        val explicitlyKept = tags.filter { it.manual && !it.deleted && !it.blocked }.map { normalize(it.tag) }.toSet()
+        return tags.filter { it.blocked || (it.deleted && normalize(it.tag) !in explicitlyKept) }
+            .map { normalize(it.tag) }.toSet()
     }
 }

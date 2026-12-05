@@ -193,6 +193,9 @@ internal interface BookmarkDao {
     @Query("SELECT id, url FROM bookmarks WHERE isWebsite = 0 AND url LIKE '%pixiv.net/%'")
     suspend fun pixivKeys(): List<BookmarkKey>
 
+    @Query("SELECT id, url FROM bookmarks WHERE isWebsite = 0")
+    suspend fun novelKeys(): List<BookmarkKey>
+
     @Query("UPDATE bookmarks SET displayName = :name WHERE id = :id AND isWebsite = 0")
     suspend fun rename(id: String, name: String)
 
@@ -306,7 +309,7 @@ internal class PreserveLikedWorks : AutoMigrationSpec {
 
 @Database(entities = [Bookmark::class, BookmarkFolder::class, ReadingResume::class, QueueEntry::class, QueueCursor::class,
     StoredPixivCatalog::class, WorkTags::class, InterestTag::class, Recommendation::class, FavoriteWork::class],
-    version = 13,
+    version = 14,
     exportSchema = true, autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
@@ -316,6 +319,7 @@ internal class PreserveLikedWorks : AutoMigrationSpec {
         AutoMigration(from = likesSchemaVersion, to = favoritesSchemaVersion, spec = PreserveLikedWorks::class),
         AutoMigration(from = favoritesSchemaVersion, to = 12),
         AutoMigration(from = 12, to = 13),
+        AutoMigration(from = 13, to = 14),
     ])
 internal abstract class BookmarkDatabase : RoomDatabase() {
     abstract fun bookmarks(): BookmarkDao

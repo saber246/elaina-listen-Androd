@@ -3,6 +3,7 @@ package com.elainalisten.data
 import com.elainalisten.browser.RecommendationHttpError
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -13,7 +14,7 @@ internal enum class RecommendationOrigin { Pixiv, Web }
 internal enum class RecommendationNotice { SignIn, Limited, Incomplete, Timeout, VerificationFailed, Budget, NoResults }
 internal enum class RequestKind { Query, Metadata, Probe }
 internal enum class RecommendationRejection {
-    ForeignSource, Duplicate, Directory, Unreadable, NoNovelEvidence, Excluded, Blocked, BelowThreshold, BatchLimit,
+    ForeignSource, Duplicate, Directory, Unreadable, NoNovelEvidence, InvalidMetadata, Excluded, Blocked, BelowThreshold, BatchLimit,
 }
 internal data class RecommendationIssue(val origin: RecommendationOrigin?, val notice: RecommendationNotice)
 internal data class RecommendationBudget(val queries: Int = 0, val metadata: Int = 0, val probes: Int = 0) {
@@ -53,8 +54,9 @@ internal class SourceRun(
 
     fun verified() = ledger.update(origin) { it.copy(verified = it.verified + 1) }
 
-    fun reject(reason: RecommendationRejection) {
-        ledger.update(origin) { it.copy(rejected = it.rejected.increment(reason)) }
+    fun reject(reason: RecommendationRejection, count: Int = 1) {
+        if (count <= 0) return
+        ledger.update(origin) { it.copy(rejected = it.rejected.increment(reason, count)) }
         if (reason in setOf(RecommendationRejection.Directory, RecommendationRejection.Unreadable,
                 RecommendationRejection.NoNovelEvidence)) {
             ledger.notice(origin, RecommendationNotice.VerificationFailed)
@@ -89,8 +91,8 @@ internal fun RecommendationHttpError.sourceNotice(origin: RecommendationOrigin):
     else -> null
 }
 
-private fun Map<RecommendationRejection, Int>.increment(reason: RecommendationRejection) =
-    this + (reason to (getOrDefault(reason, 0) + 1))
+private fun Map<RecommendationRejection, Int>.increment(reason: RecommendationRejection, count: Int = 1) =
+    this + (reason to (getOrDefault(reason, 0) + count))
 
 internal class RecommendationLedger(private val onUpdate: (RecommendationReport) -> Unit) {
     private var budget = RecommendationBudget()
@@ -99,21 +101,21 @@ internal class RecommendationLedger(private val onUpdate: (RecommendationReport)
     private val notices = mutableSetOf<RecommendationIssue>()
     private var batch = 1
 
-    fun begin(number: Int) {
+    @Synchronized fun begin(number: Int) {
         batch = number
         publish()
     }
 
-    fun notice(origin: RecommendationOrigin?, notice: RecommendationNotice) {
+    @Synchronized fun notice(origin: RecommendationOrigin?, notice: RecommendationNotice) {
         if (notices.add(RecommendationIssue(origin, notice))) publish()
     }
 
-    fun update(origin: RecommendationOrigin, change: (RecommendationSourceReport) -> RecommendationSourceReport) {
+    @Synchronized fun update(origin: RecommendationOrigin, change: (RecommendationSourceReport) -> RecommendationSourceReport) {
         sources[origin] = change(sources.getValue(origin))
         publish()
     }
 
-    fun start(origin: RecommendationOrigin, kind: RequestKind): Boolean {
+    @Synchronized fun start(origin: RecommendationOrigin, kind: RequestKind): Boolean {
         require(if (origin == RecommendationOrigin.Pixiv) kind != RequestKind.Probe else kind != RequestKind.Metadata)
         if (budget.total >= 12) return false
         val requests = counts.getValue(origin)
@@ -144,12 +146,12 @@ internal class RecommendationLedger(private val onUpdate: (RecommendationReport)
 
     private val counts = RecommendationOrigin.entries.associateWith { mutableMapOf<RequestKind, Int>() }
 
-    fun assess(batch: Int, selection: RecommendationSelection) {
+    @Synchronized fun assess(batch: Int, selection: RecommendationSelection) {
         assessments[batch] = selection
         publish()
     }
 
-    fun complete(empty: Boolean) {
+    @Synchronized fun complete(empty: Boolean) {
         if (empty && notices.isEmpty()) notice(null, RecommendationNotice.NoResults)
     }
 
@@ -182,22 +184,25 @@ internal class RecommendationRun(
         keep: suspend (List<Recommendation>) -> List<Recommendation> = { it },
     ) {
         val ledger = RecommendationLedger(onUpdate)
-        val stopped = mutableSetOf<RecommendationOrigin>()
+        val stopped = ConcurrentHashMap.newKeySet<RecommendationOrigin>()
         val previous = mutableListOf<Recommendation>()
+        val eligible = mutableListOf<Recommendation>()
         for (plan in plans) {
             // Recheck current filters before deciding whether to explore.
-            if (plan.number == 4 && keep(previous).size >= 10) break
+            if (plan.number == 4 && keep(eligible).distinctBy { it.mirrorKey ?: it.workKey }.size >= 10) break
             ledger.begin(plan.number)
             val candidates = plan.cached.toMutableList()
             val expected = mapOf(RecommendationOrigin.Pixiv to pixiv, RecommendationOrigin.Web to web)
                 .filterKeys { it !in stopped }
-            val finished = mutableSetOf<RecommendationOrigin>()
+            val finished = ConcurrentHashMap.newKeySet<RecommendationOrigin>()
             val lock = Mutex()
             var rows = emptyList<Recommendation>()
+            var passed = emptyList<Recommendation>()
             val excluded = previous.flatMap { listOfNotNull(it.workKey, it.mirrorKey) }.toSet()
             suspend fun assess() {
                 val selection = select(plan.number, candidates, excluded)
                 rows = selection.rows
+                passed = selection.eligible
                 ledger.assess(plan.number, selection)
                 onBatch(plan.number, rows)
             }
@@ -236,6 +241,7 @@ internal class RecommendationRun(
             if (completed == null) (expected.keys - finished).forEach { ledger.notice(it, RecommendationNotice.Timeout) }
             onBatch(plan.number, rows)
             previous += rows
+            eligible += passed
         }
         ledger.complete(keep(previous).isEmpty())
     }

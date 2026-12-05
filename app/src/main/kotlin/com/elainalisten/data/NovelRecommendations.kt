@@ -64,13 +64,14 @@ internal class NovelRecommendations(
         favorites: List<Bookmark>,
         queue: List<QueueRow>,
         catalogs: Map<String, PixivCatalog>,
+        limit: Int,
         onBatch: (Int, List<Recommendation>) -> Unit,
         onUpdate: (RecommendationReport) -> Unit,
     ) {
         val saved = (bookmarks + favorites).filterNot(Bookmark::isWebsite)
             .distinctBy { Bookmark.workKey(it.id, it.url) }
         if (saved.isEmpty()) return
-        val works = library.refresh(bookmarks, queue).values
+        val works = library.refreshCurrent().values
         val interests = library.readInterests()
         val urls = (saved.mapNotNull(Bookmark::url) + queue.mapNotNull { it.sourceUrl }).filter(WebAddress::isAllowed)
         val now = System.currentTimeMillis()
@@ -88,7 +89,7 @@ internal class NovelRecommendations(
         }
         val web = WebRecommendationSource({ query -> searchNovelPages(query, WebSettings.getDefaultUserAgent(context)) }, ::probeNovelPage)
         RecommendationRun(pixiv, web).search(plans, { batch, candidates, previous ->
-            library.selectAndPublish(candidates, authors.toSet(), series, excluded + previous, now, batch)
+            library.selectAndPublish(candidates, authors.toSet(), series, excluded + previous, now, batch, limit)
         }, onBatch, onUpdate, library::stillEligible)
         if (updatedMetadata) library.refreshCurrent()
     }

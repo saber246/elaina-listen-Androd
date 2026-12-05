@@ -33,7 +33,7 @@ class PixivTagBackfillTest {
                     0, 0, 0, 0, 0, "matcha", 1f, System.currentTimeMillis()))
             }
             library.recordMetadata("pixiv:11", emptyList(), "7", null)
-            library.editWork("pixiv:11", "悬疑")
+            library.editWork("pixiv:11", listOf("悬疑"), listOf("奇幻"))
             val requests = mutableListOf<String>()
             val notices = mutableListOf<RecommendationNotice>()
             var limited = true

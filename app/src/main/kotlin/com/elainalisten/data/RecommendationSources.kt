@@ -7,7 +7,9 @@ import com.elainalisten.browser.WebAddress
 import com.elainalisten.browser.WebNovelEvidence
 import com.elainalisten.browser.WebNovelHit
 import com.elainalisten.browser.searchEncode
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -21,7 +23,7 @@ internal class WebRecommendationSource(
         val query = batch.web ?: return
         val hits = lane.request(RequestKind.Query, query) { discover(query) } ?: return
         lane.found(hits.size, query)
-        var probes = 0
+        val probes = mutableListOf<String>()
         for (hit in hits) {
             if (!WebAddress.isAllowed(hit.url) || PixivNovel.isOrigin(hit.url)) {
                 lane.reject(RecommendationRejection.ForeignSource)
@@ -32,20 +34,26 @@ internal class WebRecommendationSource(
                 lane.reject(RecommendationRejection.Duplicate)
                 continue
             }
-            if (probes >= batch.probes) {
+            if (probes.size >= batch.probes) {
                 lane.reject(RecommendationRejection.BatchLimit)
                 continue
             }
             checked += key
-            probes++
-            when (val evidence = lane.request(RequestKind.Probe) { verify(hit.url) }) {
-                is WebNovelEvidence.Verified -> {
-                    lane.verified()
-                    lane.emit(listOf(evidence.candidate.copy(recalls =
-                        setOf(if (batch.number == 1) RecallType.TAG_SEARCH else RecallType.RELATED_TAG))))
+            probes += hit.url
+        }
+        val recall = if (batch.number == 1) RecallType.TAG_SEARCH else RecallType.RELATED_TAG
+        coroutineScope {
+            probes.forEach { url ->
+                launch {
+                    when (val evidence = lane.request(RequestKind.Probe) { verify(url) }) {
+                        is WebNovelEvidence.Verified -> {
+                            lane.verified()
+                            lane.emit(listOf(evidence.candidate.copy(recalls = setOf(recall))))
+                        }
+                        is WebNovelEvidence.Rejected -> lane.reject(evidence.reason)
+                        null -> lane.reject(RecommendationRejection.Unreadable)
+                    }
                 }
-                is WebNovelEvidence.Rejected -> lane.reject(evidence.reason)
-                null -> lane.reject(RecommendationRejection.Unreadable)
             }
         }
     }
@@ -76,8 +84,16 @@ internal class PixivRecommendationSource(
                             reader.response("/ajax/search/novels/$word?word=$word&order=date_d&mode=safe&s_mode=s_tag_full&p=1",
                                 reportStatus = true)?.optJSONObject("body")?.optJSONObject("novel")?.optJSONArray("data")
                         } ?: continue
+                        val candidates = rows.records().mapNotNull { it.candidate(lookup.type) }
+                        val matches = if (lookup.type == RecallType.EXPLORE) {
+                            val tag = InterestProfile.normalize(lookup.word)
+                            candidates.filter { tag in it.evidence() }
+                        } else candidates
                         lane.found(rows.length(), lookup.word)
-                        lane.emit(rows.records().mapNotNull { it.candidate(lookup.type) })
+                        lane.reject(RecommendationRejection.BatchLimit, rows.length() - maxPixivListings)
+                        lane.reject(RecommendationRejection.InvalidMetadata, minOf(rows.length(), maxPixivListings) - candidates.size)
+                        lane.reject(RecommendationRejection.BelowThreshold, candidates.size - matches.size)
+                        lane.emit(matches)
                     }
                     is PixivLookup.Author -> {
                         val label = "作者 ${lookup.id}"
@@ -87,12 +103,19 @@ internal class PixivRecommendationSource(
                         } ?: continue
                         val candidates = when (novels) {
                             is JSONArray -> novels.records().mapNotNull { it.candidate(RecallType.SAME_AUTHOR, lookup.id) }
-                            is JSONObject -> novels.keys().asSequence().take(40).mapNotNull {
+                            is JSONObject -> novels.keys().asSequence().take(maxPixivListings).mapNotNull {
                                 novels.optJSONObject(it)?.candidate(RecallType.SAME_AUTHOR, lookup.id, it)
                             }.toList()
                             else -> emptyList()
                         }
-                        lane.found(candidates.size, label)
+                        val raw = when (novels) {
+                            is JSONArray -> novels.length()
+                            is JSONObject -> novels.length()
+                            else -> 0
+                        }
+                        lane.found(raw, label)
+                        lane.reject(RecommendationRejection.BatchLimit, raw - maxPixivListings)
+                        lane.reject(RecommendationRejection.InvalidMetadata, minOf(raw, maxPixivListings) - candidates.size)
                         lane.emit(candidates)
                     }
                     is PixivLookup.Series -> {
@@ -101,8 +124,10 @@ internal class PixivRecommendationSource(
                             reader.response("/ajax/novel/series/${lookup.id}/content_titles", reportStatus = true)
                                 ?.optJSONArray("body")
                         } ?: continue
+                        val candidates = PixivCatalog(lookup.id, "", PixivNovel.catalog(rows)).recommendationCandidates()
                         lane.found(rows.length(), label)
-                        lane.emit(PixivCatalog(lookup.id, "", PixivNovel.catalog(rows)).recommendationCandidates())
+                        lane.reject(RecommendationRejection.InvalidMetadata, rows.length() - candidates.size)
+                        lane.emit(candidates)
                     }
                     is PixivLookup.Metadata -> {
                         val detail = lane.request(RequestKind.Metadata) { reader.readPixivMetadata(lookup.id) }
@@ -113,7 +138,7 @@ internal class PixivRecommendationSource(
         }
     }
 
-    private fun JSONArray.records() = (0 until minOf(length(), 40)).mapNotNull(::optJSONObject)
+    private fun JSONArray.records() = (0 until minOf(length(), maxPixivListings)).mapNotNull(::optJSONObject)
 
     private fun JSONObject.candidate(type: RecallType, author: String? = null, fallbackId: String? = null): NovelCandidate? {
         val id = PixivNovel.validId(optString("id")) ?: PixivNovel.validId(fallbackId) ?: return null
@@ -127,6 +152,8 @@ internal class PixivRecommendationSource(
             recalls = setOf(type), tagEvidence = tags)
     }
 }
+
+private const val maxPixivListings = 40
 
 internal data class PixivMetadata(val tags: List<String>, val authorId: String?, val authorName: String?)
 

@@ -26,6 +26,24 @@ class InterestProfileTest {
     }
 
     @Test
+    fun manualOverridesPreserveExistingNamesAndBlockLateAutomaticTags() {
+        val legacyName = "旧版留下的一条很长的自定义小说标签"
+        val work = WorkTags("one", "科幻\n奇幻", "悬疑", legacyName + "\n時間迴圈\n时间循环")
+        val migrated = work.withTagOverrides()
+        assertEquals(work.tags(), migrated.tags())
+        val edited = migrated.editTags(listOf("惊悚"), listOf("時間迴圈")).copy(
+            pixiv = "科幻\n奇幻\n推理", auto = "悬疑\n時間迴圈")
+        assertEquals(setOf(legacyName, "时间循环", "惊悚", "推理"), edited.tags().toSet())
+        assertEquals(null, InterestProfile.manualInput("十三个字的标签不应被偷偷截断"))
+        assertEquals("𠮷".repeat(12), InterestProfile.manualInput("𠮷".repeat(12)))
+        assertEquals(null, InterestProfile.manualInput("𠮷".repeat(13)))
+        assertEquals("短", InterestProfile.manualInput("短"))
+        assertEquals("时间循环", InterestProfile.normalize("時間迴圈"))
+        assertEquals("克苏鲁", InterestProfile.normalize("克蘇魯"))
+        assertEquals("灾后重建", InterestProfile.normalize("災後重建"))
+    }
+
+    @Test
     fun allWorksContributeAndSavedDateAndQueueChangeTheirWeights() {
         val now = 400 * dayMs
         val current = InterestProfile.Seed(listOf("奇幻"), queued = true, addedAt = now)

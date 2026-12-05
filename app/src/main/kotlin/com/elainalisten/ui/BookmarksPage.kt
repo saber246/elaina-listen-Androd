@@ -59,6 +59,7 @@ internal fun BookmarksPage(
     onOpenPlayer: () -> Unit,
     onOpenOriginal: (Bookmark) -> Unit,
     onShowFailures: (String) -> Unit,
+    onRecommendations: () -> Unit,
     onAddQueue: (Bookmark) -> Unit,
     onEditTags: (Bookmark) -> Unit,
     onSetLiked: (Bookmark, Boolean) -> Unit,
@@ -133,6 +134,11 @@ internal fun BookmarksPage(
         contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item(key = "bookmark-recommendations") {
+            TextButton(onClick = onRecommendations, modifier = Modifier.testTag("bookmark-recommendations")) {
+                Text(stringResource(R.string.recommend_shortcut))
+            }
+        }
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -212,7 +218,7 @@ internal fun BookmarksPage(
             item(key = "pagination") {
                 BookmarkPagination(pageIndex, lastPage) { nextPage ->
                     page = nextPage
-                    list.requestScrollToItem(1)
+                    list.requestScrollToItem(2)
                 }
             }
         }

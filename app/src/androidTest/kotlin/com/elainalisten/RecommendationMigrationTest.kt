@@ -3,6 +3,10 @@ package com.elainalisten
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
+import com.elainalisten.article.ArticleExtractor
+import com.elainalisten.data.Bookmark
+import com.elainalisten.data.NovelCandidate
+import com.elainalisten.data.RecallType
 import com.elainalisten.data.BookmarkDatabase
 import com.elainalisten.data.Recommendation
 import com.elainalisten.data.RecommendationFeedback
@@ -10,6 +14,7 @@ import com.elainalisten.data.RecommendationLibrary
 import com.elainalisten.data.InterestTag
 import com.elainalisten.data.WorkTags
 import java.util.UUID
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -31,11 +36,11 @@ class RecommendationMigrationTest {
             assertTrue(!library.respond(row.workKey, RecommendationFeedback.Want))
             assertEquals("WANT", library.history().single().status)
             assertEquals(row.url, db.queue().ordered().single().sourceUrl)
-            assertEquals(.65, library.readInterests().single().weight, .001)
+            assertEquals(.6, library.readInterests().single().weight, .001)
             val other = row.copy(workKey = "pixiv:52", url = "https://www.pixiv.net/novel/show.php?id=52")
             library.publish(listOf(other))
             assertTrue(library.respond(other.workKey, RecommendationFeedback.Dismiss))
-            assertEquals(.55, library.readInterests().single().weight, .001)
+            assertEquals(.6, library.readInterests().single().weight, .001)
             library.updateInterest("奇幻", blocked = true)
             assertTrue(library.readInterests().single().blocked)
             library.updateInterest("奇幻", blocked = false)
@@ -58,6 +63,43 @@ class RecommendationMigrationTest {
 
     @Test
     fun v12UpgradeKeepsVerificationAndBookmarkProgress() = verifyUpgrade(12)
+
+    @Test
+    fun v13UpgradeKeepsLegacyManualTagsIncludingLongNames() = verifyUpgrade(13)
+
+    @Test
+    fun lateMetadataCannotReviveRemovedTagsAndPruningKeepsFeedback() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, BookmarkDatabase::class.java).build()
+        try {
+            val library = RecommendationLibrary(db)
+            val url = "https://www.pixiv.net/novel/show.php?id=71"
+            val article = checkNotNull(ArticleExtractor.fromText("文字样本。", "奇幻物语", url))
+            db.bookmarks().insert(Bookmark("saved", article.title, url, Bookmark.encodeArticle(article),
+                0, 0, 0, 0, 0, "matcha", 1f, 1))
+            library.refreshCurrent()
+            library.editWork("pixiv:71", emptyList(), listOf("奇幻"))
+            library.recordMetadata("pixiv:71", listOf("奇幻", "悬疑"), "7", null, true)
+            library.refreshCurrent()
+            assertEquals(listOf("悬疑"), db.recommendations().work("pixiv:71")?.tags())
+            library.updateInterest("悬疑", deleted = true)
+            val late = NovelCandidate("另一篇", "https://www.pixiv.net/novel/show.php?id=72", listOf("悬疑"),
+                recalls = setOf(RecallType.TAG_SEARCH))
+            assertTrue(library.selectAndPublish(listOf(late), emptySet(), emptySet(), emptySet(), 0, 1).rows.isEmpty())
+            val past = Recommendation("past", "以前推荐", "https://example.test/old", "example.test", "科幻", "科幻",
+                null, false, false, 50, status = "DISMISSED", shownAt = 1, feedbackAt = 2, batch = 1)
+            library.publish(listOf(past))
+            db.recommendations().putInterests(listOf(InterestTag("科幻", 0.0, adjustment = -.1)))
+            db.bookmarks().removeBookmark("saved")
+            library.refreshCurrent()
+            library.recordMetadata("pixiv:71", listOf("奇幻"), "7", null, true)
+            assertTrue(db.recommendations().work("pixiv:71")?.tags().orEmpty().isEmpty())
+            assertTrue(library.readInterests().any { it.tag == "悬疑" && it.deleted })
+            assertTrue(library.readInterests().any { it.tag == "科幻" && it.adjustment == -.1 })
+            assertEquals(past, library.history().single())
+        } finally { db.close() }
+        Unit
+    }
 
     private fun verifyUpgrade(version: Int) = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -84,6 +126,9 @@ class RecommendationMigrationTest {
                 db.execSQL("""INSERT INTO bookmarks
                     (id,title,article,chapter,paragraph,part,offsetMs,positionMs,voiceId,speed,updatedAt,coverUrl,coverAttemptedAt)
                     VALUES ('one','story','{}',1,2,3,4,513,'matcha',1,10,'https://example.test/cover.jpg',20)""")
+                db.execSQL("""INSERT INTO reading_resume
+                    (slot,id,title,article,chapter,paragraph,part,offsetMs,positionMs,voiceId,speed,updatedAt)
+                    VALUES (0,'resume','current story','{}',2,3,1,50,1046,'matcha',1,11)""")
                 if (version >= 9) {
                     db.execSQL("INSERT INTO work_tags (workKey,pixiv,auto,manual) VALUES ('one','科幻','','悬疑')")
                 }
@@ -93,7 +138,8 @@ class RecommendationMigrationTest {
                         (workKey,title,url,source,tags,matches,sameAuthor,sameSeries,score,status,shownAt,feedbackAt,batch)
                         VALUES ('past','旧推荐','https://example.test/old','example.test','悬疑','悬疑',0,0,50,'DISMISSED',50,51,1)""")
                 }
-                if (version == 12) db.execSQL("UPDATE recommendations SET verification = 'ReadableWeb', recalls = 'TAG_SEARCH'")
+                if (version >= 12) db.execSQL("UPDATE recommendations SET verification = 'ReadableWeb', recalls = 'TAG_SEARCH'")
+                if (version == 13) db.execSQL("UPDATE work_tags SET manual = '旧版留下的一条很长的自定义小说标签' WHERE workKey = 'one'")
                 db.version = schema.getInt("version")
             }
             val db = Room.databaseBuilder(context, BookmarkDatabase::class.java, name).build()
@@ -101,6 +147,10 @@ class RecommendationMigrationTest {
                 val saved = checkNotNull(db.bookmarks().find("one"))
                 assertEquals("https://example.test/cover.jpg", saved.coverUrl)
                 assertEquals(513L, saved.positionMs)
+                val resume = checkNotNull(db.bookmarks().observeResume().first()).bookmark
+                assertEquals("resume", resume.id)
+                assertEquals(2, resume.chapter)
+                assertEquals(1046L, resume.positionMs)
                 if (version == 10) {
                     val bookmarks = db.bookmarks()
                     assertEquals(saved, bookmarks.findFavorite("one")?.bookmark)
@@ -121,14 +171,15 @@ class RecommendationMigrationTest {
                     val previous = dao.history().single()
                     assertEquals("DISMISSED", previous.status)
                     assertEquals(51L, previous.feedbackAt)
-                    assertEquals(if (version == 12) "ReadableWeb" else "Legacy", previous.verification)
-                    assertEquals(if (version == 12) "TAG_SEARCH" else "", previous.recalls)
+                    assertEquals(if (version >= 12) "ReadableWeb" else "Legacy", previous.verification)
+                    assertEquals(if (version >= 12) "TAG_SEARCH" else "", previous.recalls)
+                    assertEquals(0, previous.feedbackRule)
                 } else {
                     assertTrue(dao.history().isEmpty())
                 }
                 if (version >= 9) {
                     val tags = checkNotNull(dao.work("one"))
-                    assertEquals(listOf("悬疑"), tags.tags())
+                    assertEquals(listOf(if (version == 13) "旧版留下的一条很长的自定义小说标签" else "悬疑"), tags.tags())
                     assertEquals("科幻", tags.pixiv)
                     assertTrue(!tags.pixivTagsChecked)
                 }

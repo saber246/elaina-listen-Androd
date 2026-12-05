@@ -11,9 +11,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import com.elainalisten.article.ArticleExtractor
 import com.elainalisten.data.Bookmark
 import com.elainalisten.data.Recommendation
+import com.elainalisten.data.RecommendationFeedback
 import com.elainalisten.ui.FavoritesPage
 import com.elainalisten.ui.RecommendationsPage
 import java.util.concurrent.atomic.AtomicInteger
@@ -31,6 +33,46 @@ class RecommendationsTest {
         compose.onNodeWithTag("tab-recommendations").performClick()
         compose.onNodeWithText(text(R.string.recommend_search)).assertIsDisplayed()
         compose.onNodeWithText(compose.activity.getString(R.string.interest_title)).assertIsDisplayed()
+    }
+
+    @Test
+    fun canOpenRecommendationsDirectlyFromHomeOrBookmarks() {
+        compose.onNodeWithTag("home-recommendations").performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.recommend_search)).assertIsDisplayed()
+        compose.onNodeWithTag("tab-home").performClick()
+        compose.onNodeWithTag("home-bookmarks").performClick()
+        compose.onNodeWithTag("bookmark-recommendations").performClick()
+        compose.onNodeWithText(text(R.string.recommend_search)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
+        compose.onNodeWithTag("bookmark-list").assertIsDisplayed()
+    }
+
+    @Test
+    fun wantShowsInQueueAndDismissHidesBeforeFeedbackWriteReturns() {
+        val requests = AtomicInteger()
+        val wanted = Recommendation("pixiv:22", "岛上的灯", "https://www.pixiv.net/novel/show.php?id=22",
+            "pixiv.net", "悬疑", "悬疑", null, false, false, 70, shownAt = 1, batch = 1)
+        val dismissed = wanted.copy(workKey = "pixiv:23", title = "雨夜里的门", url = "https://www.pixiv.net/novel/show.php?id=23")
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                MaterialTheme {
+                    RecommendationsPage(true, emptySet(), {}, {}, onFeedback = { _, feedback ->
+                        requests.incrementAndGet()
+                        if (feedback == RecommendationFeedback.Dismiss) awaitCancellation()
+                        true
+                    }, sampleSize = 2) { emit, _ -> emit(1, listOf(wanted, dismissed)) }
+                }
+            }
+        }
+        compose.onNodeWithText(text(R.string.recommend_small_sample)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.recommend_search)).performClick()
+        compose.onNodeWithTag("recommendation-list").performScrollToNode(hasText("岛上的灯"))
+        compose.onNodeWithTag("recommend-want-pixiv:22").performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.recommend_in_queue)).assertIsDisplayed()
+        compose.onNodeWithTag("recommendation-list").performScrollToNode(hasText("雨夜里的门"))
+        compose.onNodeWithTag("recommend-dismiss-pixiv:23").performScrollTo().performClick()
+        compose.onNodeWithText("雨夜里的门").assertDoesNotExist()
+        assertEquals(2, requests.get())
     }
 
     @Test

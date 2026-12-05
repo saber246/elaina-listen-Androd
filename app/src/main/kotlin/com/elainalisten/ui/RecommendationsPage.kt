@@ -15,6 +15,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,22 +25,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.elainalisten.R
 import com.elainalisten.data.Recommendation
+import com.elainalisten.data.InterestProfile
 import com.elainalisten.data.RecommendationNotice
 import com.elainalisten.data.RecommendationOrigin
 import com.elainalisten.data.RecommendationRejection
 import com.elainalisten.data.RecommendationReport
 import com.elainalisten.data.RecommendationVerification
 import com.elainalisten.data.TagEvidence
+import com.elainalisten.data.defaultRecommendationLimit
+import com.elainalisten.data.recommendationLimits
 import com.elainalisten.data.RecommendationFeedback
 import com.elainalisten.data.unpackTags
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 internal class RecommendationViewState {
     var running by mutableStateOf(false)
@@ -47,6 +53,7 @@ internal class RecommendationViewState {
     var notices by mutableStateOf(emptySet<RecommendationNotice>())
     var report by mutableStateOf(RecommendationReport())
     var hidden by mutableStateOf(emptySet<String>())
+    var wanted by mutableStateOf(emptyMap<String, Recommendation>())
 }
 
 @Composable
@@ -61,6 +68,9 @@ internal fun RecommendationsPage(
     state: RecommendationViewState = remember { RecommendationViewState() },
     pendingPixivTags: Int = 0,
     backfill: suspend ((RecommendationNotice) -> Unit) -> Unit = {},
+    sampleSize: Int? = null,
+    batchLimit: Int = defaultRecommendationLimit,
+    onBatchLimit: (Int) -> Unit = {},
     search: suspend ((Int, List<Recommendation>) -> Unit, (RecommendationReport) -> Unit) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -70,21 +80,42 @@ internal fun RecommendationsPage(
     var backfillJob by remember { mutableStateOf<Job?>(null) }
     var backfilling by remember { mutableStateOf(false) }
     var backfillNotice by remember { mutableStateOf<RecommendationNotice?>(null) }
+    var limitDraft by remember { mutableStateOf<Int?>(null) }
 
     fun respond(result: Recommendation, feedback: RecommendationFeedback) {
-        if (result.workKey in pending) return
+        if (result.workKey in pending || result.workKey in state.wanted) return
         pending = pending + result.workKey
+        val dismiss = feedback == RecommendationFeedback.Dismiss
+        if (dismiss) state.hidden = state.hidden + result.workKey
         scope.launch {
+            var saved = false
             try {
-                if (onFeedback(result.workKey, feedback)) state.hidden = state.hidden + result.workKey
+                saved = onFeedback(result.workKey, feedback)
+                if (saved && !dismiss) state.wanted = state.wanted + (result.workKey to result)
+                if (!saved) state.notices = state.notices + RecommendationNotice.Incomplete
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 state.notices = state.notices + RecommendationNotice.Incomplete
             } finally {
+                if (dismiss && !saved) state.hidden = state.hidden - result.workKey
                 pending = pending - result.workKey
             }
         }
+    }
+
+    limitDraft?.let { value ->
+        AlertDialog(onDismissRequest = { limitDraft = null },
+            title = { Text(stringResource(R.string.recommend_batch_size, value)) },
+            text = {
+                Slider(value.toFloat(), { limitDraft = it.roundToInt() },
+                    valueRange = recommendationLimits.first.toFloat()..recommendationLimits.last.toFloat(),
+                    steps = recommendationLimits.last - recommendationLimits.first - 1)
+            },
+            confirmButton = {
+                TextButton(onClick = { onBatchLimit(value); limitDraft = null }) { Text(stringResource(R.string.folder_save)) }
+            },
+            dismissButton = { TextButton(onClick = { limitDraft = null }) { Text(stringResource(R.string.dismiss)) } })
     }
 
     if (blockChoices.isNotEmpty()) {
@@ -116,6 +147,7 @@ internal fun RecommendationsPage(
         state.notices = emptySet()
         state.report = RecommendationReport()
         state.hidden = emptySet()
+        state.wanted = emptyMap()
         job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 search({ index, rows -> state.batches = state.batches + (index to rows) }, { state.report = it })
@@ -147,7 +179,7 @@ internal fun RecommendationsPage(
 
     val headings = listOf(R.string.recommend_batch_related, R.string.recommend_batch_topics,
         R.string.recommend_batch_connections, R.string.recommend_batch_explore)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp),
+    LazyColumn(Modifier.fillMaxSize().testTag("recommendation-list"), contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             FlowRow {
@@ -155,10 +187,17 @@ internal fun RecommendationsPage(
                     Text(stringResource(R.string.recommend_search))
                 }
                 TextButton(onClick = onInterests) { Text(stringResource(R.string.interest_title)) }
+                TextButton(onClick = { limitDraft = batchLimit }, enabled = !state.running) {
+                    Text(stringResource(R.string.recommend_batch_size, batchLimit))
+                }
                 if (state.running) TextButton(onClick = { job?.cancel() }) { Text(stringResource(R.string.recommend_cancel)) }
             }
             if (!hasBookmarks) Text(stringResource(R.string.recommend_empty_library))
-            else if (state.running) Text(stringResource(R.string.recommend_running, state.report.batch))
+            else {
+                if (sampleSize != null && sampleSize in 1..2) Text(stringResource(R.string.recommend_small_sample))
+                if (state.running) Text(if (state.report.sources.isEmpty()) stringResource(R.string.recommend_preparing)
+                    else stringResource(R.string.recommend_running, state.report.batch))
+            }
             Text(stringResource(R.string.recommend_privacy), style = MaterialTheme.typography.bodySmall)
             state.notices.forEach { Text(stringResource(it.message())) }
             state.report.notices.forEach { issue ->
@@ -190,9 +229,12 @@ internal fun RecommendationsPage(
             }
         }
         state.batches.toSortedMap().forEach { (index, results) ->
-            val visible = results.filter { row ->
-                row.workKey !in state.hidden && row.workKey !in excluded && row.tags.unpackTags().none { it in blocked }
+            val wanted = state.wanted.values.filter { it.batch == index }
+            val visible = (results + wanted).distinctBy(Recommendation::workKey).filter { row ->
+                row.workKey !in state.hidden && (row.workKey !in excluded || row.workKey in state.wanted) &&
+                    row.tags.unpackTags().none { InterestProfile.normalize(it) in blocked }
             }
+            if (visible.isEmpty()) return@forEach
             item(key = "batch-$index") {
                 Text(stringResource(headings[index - 1]), style = MaterialTheme.typography.titleMedium)
             }
@@ -221,18 +263,25 @@ internal fun RecommendationsPage(
                         if (evidence.isNotBlank()) Text(evidence, style = MaterialTheme.typography.bodySmall)
                         if (result.sameAuthor) Text(stringResource(R.string.recommend_same_author))
                         if (result.sameSeries) Text(stringResource(R.string.recommend_same_series))
+                        result.feedbackTag?.let { Text(stringResource(R.string.recommend_feedback_tag, it)) }
+                        if (result.feedbackAuthorPenalty) Text(stringResource(R.string.recommend_feedback_author))
+                        result.authorName?.let { Text(stringResource(R.string.recommend_author, it)) }
                         Text(stringResource(R.string.recommend_source, result.source))
                         if (result.verification == RecommendationVerification.ReadableWeb.name) {
                             Text(stringResource(R.string.recommend_verified))
                         }
                         FlowRow {
-                            TextButton(enabled = result.workKey !in pending,
-                                onClick = { respond(result, RecommendationFeedback.Want) }) {
-                                Text(stringResource(R.string.recommend_want))
-                            }
-                            TextButton(enabled = result.workKey !in pending,
-                                onClick = { respond(result, RecommendationFeedback.Dismiss) }) {
-                                Text(stringResource(R.string.recommend_dismiss))
+                            if (result.workKey in state.wanted) {
+                                Text(stringResource(R.string.recommend_in_queue), modifier = Modifier.padding(vertical = 10.dp))
+                            } else {
+                                TextButton(enabled = result.workKey !in pending, modifier = Modifier.testTag("recommend-want-${result.workKey}"),
+                                    onClick = { respond(result, RecommendationFeedback.Want) }) {
+                                    Text(stringResource(R.string.recommend_want))
+                                }
+                                TextButton(enabled = result.workKey !in pending, modifier = Modifier.testTag("recommend-dismiss-${result.workKey}"),
+                                    onClick = { respond(result, RecommendationFeedback.Dismiss) }) {
+                                    Text(stringResource(R.string.recommend_dismiss))
+                                }
                             }
                             val labels = result.tags.unpackTags()
                             TextButton(onClick = { blockChoices = labels }, enabled = labels.isNotEmpty()) {
@@ -283,6 +332,7 @@ private fun RecommendationDiagnostics(report: RecommendationReport) {
                     RecommendationRejection.Directory -> R.string.recommend_reject_directory
                     RecommendationRejection.Unreadable -> R.string.recommend_reject_unreadable
                     RecommendationRejection.NoNovelEvidence -> R.string.recommend_reject_evidence
+                    RecommendationRejection.InvalidMetadata -> R.string.recommend_reject_metadata
                     RecommendationRejection.Excluded -> R.string.recommend_reject_excluded
                     RecommendationRejection.Blocked -> R.string.recommend_reject_blocked
                     RecommendationRejection.BelowThreshold -> R.string.recommend_reject_score

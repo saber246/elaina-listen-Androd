@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -20,9 +21,15 @@ internal fun FavoritesPage(
     onResume: (Bookmark) -> Unit,
     onOpenOriginal: (Bookmark) -> Unit,
     onUnlike: (Bookmark) -> Unit,
+    onRecommendations: (() -> Unit)? = null,
 ) {
     LazyColumn(Modifier.fillMaxSize().testTag("favorites-list"), contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (onRecommendations != null) item(key = "favorite-recommendations") {
+            TextButton(onClick = onRecommendations, modifier = Modifier.testTag("favorite-recommendations")) {
+                Text(stringResource(R.string.recommend_shortcut))
+            }
+        }
         if (favorites.isEmpty()) item { Text(stringResource(R.string.favorites_empty)) }
         items(favorites, key = Bookmark::id) { bookmark ->
             LibraryCard(bookmark.displayName ?: bookmark.title, bookmark.characterCount?.toLong(),

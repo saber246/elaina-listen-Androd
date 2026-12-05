@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -64,14 +67,16 @@ internal fun InterestsPage(
             title = { Text(stringResource(if (original.tag.isBlank()) R.string.interest_add else R.string.interest_edit)) },
             text = {
                 Column {
-                    OutlinedTextField(name, { name = it.take(60) }, singleLine = true,
+                    val invalid = name != original.tag && InterestProfile.manualInput(name) == null
+                    OutlinedTextField(name, { name = it }, singleLine = true, isError = invalid,
+                        supportingText = { Text(stringResource(R.string.interest_length)) },
                         label = { Text(stringResource(R.string.interest_tag)) })
                     Text(stringResource(R.string.interest_weight, weight))
                     Slider(weight.toFloat(), { weight = it.toDouble() }, steps = 19)
                 }
             },
             confirmButton = {
-                TextButton(enabled = InterestProfile.normalize(name).isNotBlank(), onClick = {
+                TextButton(enabled = (original.tag.isNotBlank() && name == original.tag) || InterestProfile.manualInput(name) != null, onClick = {
                     onEdit(original.tag.ifBlank { null }, name, weight)
                     editing = null
                 }) { Text(stringResource(R.string.folder_save)) }
@@ -81,17 +86,39 @@ internal fun InterestsPage(
 }
 
 @Composable
-internal fun WorkTagDialog(title: String, initial: List<String>, onSave: (String) -> Unit, onDismiss: () -> Unit) {
-    var text by remember { mutableStateOf(initial.joinToString("、")) }
+internal fun WorkTagDialog(
+    title: String, initial: List<String>, onSave: (List<String>, List<String>) -> Unit, onDismiss: () -> Unit,
+) {
+    var labels by remember(initial) { mutableStateOf(initial) }
+    var text by remember(initial) { mutableStateOf("") }
+    val newTag = InterestProfile.manualInput(text)
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.work_tag_edit)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(title)
-                OutlinedTextField(text, { text = it.take(600) },
-                    label = { Text(stringResource(R.string.work_tag_help)) })
+                FlowRow {
+                    labels.forEach { label ->
+                        TextButton(onClick = { labels = labels - label }) {
+                            Text(stringResource(R.string.work_tag_remove, label))
+                        }
+                    }
+                }
+                OutlinedTextField(text, { text = it }, singleLine = true, isError = text.isNotBlank() && newTag == null,
+                    label = { Text(stringResource(R.string.interest_tag)) },
+                    supportingText = { Text(stringResource(R.string.interest_length)) })
+                TextButton(enabled = newTag != null && newTag !in labels, onClick = {
+                    newTag?.let { labels = labels + it }
+                    text = ""
+                }) { Text(stringResource(R.string.interest_add)) }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(text) }) { Text(stringResource(R.string.folder_save)) } },
+        confirmButton = {
+            TextButton(enabled = text.isBlank() || newTag != null, onClick = {
+                val selected = (labels + listOfNotNull(newTag)).distinct()
+                onSave(selected.filterNot(initial::contains), initial.filterNot(selected::contains))
+            }) { Text(stringResource(R.string.folder_save)) }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss)) } })
 }

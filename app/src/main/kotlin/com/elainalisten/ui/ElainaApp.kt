@@ -34,6 +34,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -67,6 +68,8 @@ import com.elainalisten.browser.WebAddress
 import com.elainalisten.data.Bookmark
 import com.elainalisten.data.RecommendationRank
 import com.elainalisten.data.pendingPixivMetadata
+import com.elainalisten.data.InterestProfile
+import com.elainalisten.data.RecommendationPreferences
 import com.elainalisten.mcp.McpBridge
 import com.elainalisten.playback.ReadingViewModel
 import com.elainalisten.tts.Voice
@@ -115,17 +118,19 @@ internal fun ElainaApp(
     val allQueue by reading.queue.collectAsStateWithLifecycle()
     val recommendationLibrary = reading.recommendationLibrary
     val recommendationState = remember { RecommendationViewState() }
+    val recommendationPreferences = remember(reading) { RecommendationPreferences(reading.getApplication()) }
+    var recommendationLimit by remember { mutableIntStateOf(recommendationPreferences.batchLimit) }
     val novelRecommendations = remember(reading) {
         com.elainalisten.data.NovelRecommendations(reading.getApplication(), recommendationLibrary)
     }
     val interestTags by recommendationLibrary.interests.collectAsStateWithLifecycle(initialValue = emptyList())
     var editingTags by remember { mutableStateOf<Pair<Bookmark, List<String>>?>(null) }
     editingTags?.let { (bookmark, tags) ->
-        WorkTagDialog(bookmark.displayName ?: bookmark.title, tags, onSave = { text ->
+        WorkTagDialog(bookmark.displayName ?: bookmark.title, tags, onSave = { added, removed ->
             editingTags = null
             scope.launch {
-                recommendationLibrary.editWork(Bookmark.workKey(bookmark.id, bookmark.url), text)
-                recommendationLibrary.refresh(allBookmarks, allQueue)
+                recommendationLibrary.editWork(Bookmark.workKey(bookmark.id, bookmark.url), added, removed)
+                recommendationLibrary.refreshCurrent()
             }
         }, onDismiss = { editingTags = null })
     }
@@ -368,8 +373,11 @@ internal fun ElainaApp(
                         } else Text(stringResource(destination.title), fontWeight = FontWeight.SemiBold)
                     },
                     navigationIcon = {
-                        if (!isTopLevel || (destination == Destination.Browser &&
-                                navController.previousBackStackEntry?.destination?.route == Destination.Recommendations.route)) {
+                        val previousRoute = navController.previousBackStackEntry?.destination?.route
+                        val fromLibrary = destination == Destination.Recommendations &&
+                            previousRoute in setOf(Destination.Bookmarks.route, Destination.Favorites.route)
+                        if (!isTopLevel || fromLibrary ||
+                            (destination == Destination.Browser && previousRoute == Destination.Recommendations.route)) {
                             IconButton(onClick = { navController.popBackStack() }) {
                                 Icon(
                                     painterResource(R.drawable.ic_back),
@@ -458,6 +466,7 @@ internal fun ElainaApp(
                     onQueue = { open(Destination.Queue) },
                     onDownloads = { open(Destination.Downloads) },
                     onFavorites = { open(Destination.Favorites) },
+                    onRecommendations = { select(Destination.Recommendations) },
                     onOpenBrowser = { select(Destination.Browser) },
                     onPaste = { showInput(HomeInputMode.Text) },
                     onResume = {
@@ -564,7 +573,7 @@ internal fun ElainaApp(
                 }
             }
             composable(Destination.Interests.route) {
-                LaunchedEffect(allBookmarks, allFavorites, allQueue) { recommendationLibrary.refresh(allBookmarks, allQueue) }
+                LaunchedEffect(allBookmarks, allFavorites, allQueue) { recommendationLibrary.refreshCurrent() }
                 InterestsPage(interestTags,
                     onEdit = { original, tag, weight ->
                         scope.launch { recommendationLibrary.editInterest(original, tag, weight) }
@@ -574,16 +583,22 @@ internal fun ElainaApp(
             }
             composable(Destination.Recommendations.route) {
                 val workTags by recommendationLibrary.workTags.collectAsStateWithLifecycle(initialValue = emptyList())
-                LaunchedEffect(allBookmarks, allFavorites, allQueue) { recommendationLibrary.refresh(allBookmarks, allQueue) }
-                val pendingTags = remember(workTags) { workTags.pendingPixivMetadata().size }
-                RecommendationsPage(bookmarksByWork.isNotEmpty() || favorites.isNotEmpty(),
-                    interestTags.filter { it.blocked || it.deleted }.map { it.tag }.toSet(),
+                LaunchedEffect(allBookmarks, allFavorites, allQueue) { recommendationLibrary.refreshCurrent() }
+                val works = savedWorks + favorites.keys
+                val pendingTags = remember(works, workTags) { workTags.filter { it.workKey in works }.pendingPixivMetadata().size }
+                RecommendationsPage(works.isNotEmpty(), InterestProfile.suppressedTags(interestTags),
                     onInterests = { open(Destination.Interests) },
                     onOpen = { url -> if (tabs.current.open(url)) open(Destination.Browser) },
                     onFeedback = recommendationLibrary::respond,
                     state = recommendationState,
                     pendingPixivTags = pendingTags,
                     backfill = novelRecommendations::backfillPixivTags,
+                    sampleSize = works.size,
+                    batchLimit = recommendationLimit,
+                    onBatchLimit = {
+                        recommendationPreferences.batchLimit = it
+                        recommendationLimit = it
+                    },
                     onBlock = { recommendationLibrary.updateInterest(it, blocked = true) },
                     excluded = remember(allBookmarks, favorites, allQueue) {
                         (allBookmarks.mapNotNull(Bookmark::url) + favorites.values.mapNotNull(Bookmark::url) +
@@ -592,14 +607,15 @@ internal fun ElainaApp(
                     },
                     search = { batch, report ->
                         novelRecommendations.search(allBookmarks, favorites.values.toList(), allQueue, catalogs,
-                            batch, report)
+                            recommendationLimit, batch, report)
                     })
             }
             composable(Destination.Favorites.route) {
                 FavoritesPage(favorites.values.toList(),
                     onResume = { if (reading.restoreBookmark(it)) select(Destination.Player) },
                     onOpenOriginal = { savedArticleId = it.id; open(Destination.SavedArticle) },
-                    onUnlike = { reading.setBookmarkLiked(it, false) })
+                    onUnlike = { reading.setBookmarkLiked(it, false) },
+                    onRecommendations = { open(Destination.Recommendations) })
             }
             composable(Destination.ReadingArticle.route) {
                 val state by reading.state.collectAsStateWithLifecycle()
@@ -621,11 +637,12 @@ internal fun ElainaApp(
                 BookmarksPage(reading, catalogs, queuedWorks, favorites.keys, onOpenPlayer = { select(Destination.Player) },
                     onOpenOriginal = { bookmark -> savedArticleId = bookmark.id; open(Destination.SavedArticle) },
                     onShowFailures = { importSeriesId = it },
+                    onRecommendations = { open(Destination.Recommendations) },
                     onSetLiked = reading::setBookmarkLiked,
                     onEditTags = { bookmark ->
                         scope.launch {
                             val key = Bookmark.workKey(bookmark.id, bookmark.url)
-                            editingTags = bookmark to recommendationLibrary.refresh(allBookmarks, allQueue)[key]?.tags().orEmpty()
+                            editingTags = bookmark to recommendationLibrary.refreshCurrent()[key]?.tags().orEmpty()
                         }
                     },
                     onAddQueue = { bookmark ->

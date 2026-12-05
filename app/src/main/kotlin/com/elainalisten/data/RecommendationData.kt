@@ -22,18 +22,47 @@ internal data class WorkTags(
     val pixivMetadataAttemptedAt: Long? = null,
     val profileAddedAt: Long? = null,
     val autoTitle: String? = null,
+    val manualRemoved: String? = null,
 ) {
-    fun tags(): List<String> = manual?.unpackTags() ?: (pixiv.unpackTags() + auto.unpackTags()).distinct().take(8)
+    private fun discoveredTags() = (pixiv.unpackTags() + auto.unpackTags()).distinct().take(8)
 
-    fun seed(queued: Boolean, liked: Boolean) = InterestProfile.Seed(tags(), queued, checkNotNull(profileAddedAt), liked,
-        tags().associateWith { tag ->
+    fun tags(): List<String> {
+        val added = manual.orEmpty().unpackTags()
+        if (manualRemoved == null && manual != null) return added
+        val removed = manualRemoved.orEmpty().unpackTags().map(InterestProfile::normalize).toSet()
+        return (added + discoveredTags().filter { InterestProfile.normalize(it) !in removed }).distinct()
+    }
+
+    fun withTagOverrides(): WorkTags {
+        if (manualRemoved != null || manual == null) return this
+        val picked = manual.unpackTags().toSet()
+        return copy(manualRemoved = discoveredTags().filterNot(picked::contains).packTags())
+    }
+
+    fun editTags(added: List<String>, removed: List<String>): WorkTags {
+        val current = withTagOverrides()
+        val additions = added.mapNotNull(InterestProfile::manualInput).toSet()
+        val disabled = current.manualRemoved.orEmpty().unpackTags().toSet()
+        return current.copy(
+            manual = ((current.manual.orEmpty().unpackTags().toSet() - removed.toSet()) + additions).packTags(),
+            manualRemoved = (disabled + (removed.toSet() - additions)).packTags(),
+        )
+    }
+
+    fun seed(queued: Boolean, liked: Boolean): InterestProfile.Seed {
+        val added = manual.orEmpty().unpackTags().toSet()
+        val official = pixiv.unpackTags().toSet()
+        val title = autoTitle.orEmpty().unpackTags().toSet()
+        val tags = tags()
+        return InterestProfile.Seed(tags, queued, checkNotNull(profileAddedAt), liked, tags.associateWith { tag ->
             when {
-                manual != null -> TagEvidence.Manual
-                tag in pixiv.unpackTags() -> TagEvidence.Official
-                tag in autoTitle.orEmpty().unpackTags() -> TagEvidence.Title
+                tag in added -> TagEvidence.Manual
+                tag in official -> TagEvidence.Official
+                tag in title -> TagEvidence.Title
                 else -> TagEvidence.Body
             }
         })
+    }
 }
 
 @Entity(tableName = "user_interest_tags")
@@ -67,6 +96,9 @@ internal data class Recommendation(
     val authorId: String? = null,
     val mirrorKey: String? = null,
     @ColumnInfo(defaultValue = "''") val tagProvenance: String = "",
+    @ColumnInfo(defaultValue = "0") val feedbackRule: Int = 0,
+    val feedbackTag: String? = null,
+    @ColumnInfo(defaultValue = "0") val feedbackAuthorPenalty: Boolean = false,
 )
 
 internal fun String.unpackTags(): List<String> = lineSequence().filter(String::isNotBlank).toList()
@@ -95,6 +127,9 @@ internal interface RecommendationDao {
 
     @Query("UPDATE work_tags SET pixivMetadataAttemptedAt = :now WHERE workKey = :key")
     suspend fun markMetadataAttempt(key: String, now: Long)
+
+    @Query("DELETE FROM work_tags WHERE workKey = :key")
+    suspend fun removeWork(key: String)
 
     @Query("SELECT * FROM user_interest_tags ORDER BY weight DESC, tag")
     fun observeInterests(): Flow<List<InterestTag>>

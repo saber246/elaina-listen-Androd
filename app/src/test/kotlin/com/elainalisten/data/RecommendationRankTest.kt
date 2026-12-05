@@ -24,7 +24,7 @@ class RecommendationRankTest {
         val interests = listOf(InterestTag("悬疑", 1.0), InterestTag("奇幻", .9), InterestTag("推理", .8),
             InterestTag("校园", .7), InterestTag("历史", .6), InterestTag("武侠", .5), InterestTag("仙侠", .149))
         val weak = NovelCandidate("故事", url, listOf("武侠", "仙侠"), recalls = setOf(RecallType.TAG_SEARCH))
-        assertEquals(10, RecommendationRank.score(weak, interests, emptySet(), emptySet()).points)
+        assertEquals(0, RecommendationRank.score(weak, interests, emptySet(), emptySet()).points)
         assertTrue(select(listOf(weak), interests).rows.isEmpty())
         val all = weak.copy(tags = interests.map { it.tag })
         val row = select(listOf(all), interests).rows.single()
@@ -38,6 +38,8 @@ class RecommendationRankTest {
         val missingId = author.copy(authorId = null)
         val episode = author.copy(authorId = null, seriesId = "5", recalls = setOf(RecallType.SAME_SERIES))
         assertEquals(28, RecommendationRank.score(author, emptyList(), setOf("7"), setOf("5")).points)
+        assertEquals(28, RecommendationRank.score(author.copy(recalls = setOf(RecallType.TAG_SEARCH)),
+            emptyList(), setOf("7"), setOf("5")).points)
         assertEquals(0, RecommendationRank.score(missingId, emptyList(), setOf("7"), setOf("5")).points)
         assertTrue(select(listOf(author, missingId), emptyList(), setOf("7"), setOf("5")).rows.isEmpty())
         val ranked = select(listOf(episode), emptyList(), setOf("7"), setOf("5")).rows.single()

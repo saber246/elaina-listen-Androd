@@ -1,37 +1,44 @@
 package com.elainalisten.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RecommendationFeedbackTest {
-    private val candidate = NovelCandidate("故事", "https://www.pixiv.net/novel/show.php?id=11", listOf("奇幻"),
-        recalls = setOf(RecallType.TAG_SEARCH))
+    private val work = NovelCandidate("故事", "https://www.pixiv.net/novel/show.php?id=11", listOf("奇幻"),
+        authorId = "7", recalls = setOf(RecallType.TAG_SEARCH))
     private val interests = listOf(InterestTag("奇幻", .6, manual = true), InterestTag("言情", .8, manual = true))
+    private val past = Recommendation("pixiv:20", "以前的故事", "https://www.pixiv.net/novel/show.php?id=20",
+        "pixiv.net", "奇幻", "奇幻", "笔名", false, false, 40, shownAt = 0, batch = 1, feedbackRule = 1)
 
     @Test
-    fun feedbackChangesNextRankAndPreservesUserEditedStatus() {
-        fun rank(rows: List<InterestTag>) = RecommendationRank.select(listOf(candidate), rows, emptySet(), emptySet(),
-            emptySet(), 0, 1).rows.single()
-        val before = rank(interests)
-        val wanted = adjustInterests(interests, before, RecommendationFeedback.Want).single()
-        assertEquals(.65, wanted.weight, .0001)
-        assertTrue(wanted.manual)
-        val dismissed = adjustInterests(interests, before, RecommendationFeedback.Dismiss).single()
-        assertEquals(.5, dismissed.weight, .0001)
-        assertTrue(rank(listOf(wanted, interests.last())).score > before.score)
-        assertTrue(rank(listOf(dismissed, interests.last())).score < before.score)
+    fun wantAndAuthorDismissApplyOnceAndDoNotEditProfileWeights() {
+        val want = past.copy(status = "WANT", feedbackAt = 1)
+        val dismiss = past.copy(status = "DISMISSED", feedbackAt = 1, authorId = "7")
+        val base = RecommendationRank.score(work, interests, emptySet(), emptySet())
+        val positive = RankingFeedback.from(listOf(want, want), 2)
+        val raised = RecommendationRank.score(work, interests, emptySet(), emptySet(), positive)
+        assertEquals(base.points + 5, raised.points)
+        assertEquals("奇幻", raised.feedbackTag)
+        val mixed = RankingFeedback.from(listOf(want, dismiss, dismiss), 2)
+        val balanced = RecommendationRank.score(work, interests, emptySet(), emptySet(), mixed)
+        assertEquals(base.points, balanced.points)
+        assertTrue(balanced.feedbackAuthorPenalty)
+        assertTrue(adjustInterests(interests, want, RecommendationFeedback.Want).isEmpty())
+        assertTrue(adjustInterests(interests, dismiss, RecommendationFeedback.Dismiss).isEmpty())
+        assertNull(RecommendationRank.score(work, interests, emptySet(), emptySet(),
+            RankingFeedback.from(listOf(want), 92 * dayMs)).feedbackTag)
     }
 
     @Test
-    fun blockedTagsSuppressMatchingCandidatesAndIgnoreFeedback() {
-        val blocked = interests.first().copy(blocked = true)
-        assertTrue(RecommendationRank.select(listOf(candidate), listOf(blocked), emptySet(), emptySet(),
-            emptySet(), 0, 1).rows.isEmpty())
-        val result = Recommendation("pixiv:11", candidate.title, candidate.url, "pixiv.net", "奇幻", "奇幻",
-            null, false, false, 40, shownAt = 0, batch = 1)
-        assertTrue(adjustInterests(listOf(blocked), result, RecommendationFeedback.Want).isEmpty())
-        val revised = adjustInterests(listOf(InterestTag("奇幻", .2)), result, RecommendationFeedback.Dismiss).single()
-        assertEquals(-.1, revised.adjustment, .0001)
+    fun dismissWithoutAuthorOnlyAdjustsUnprotectedAutomaticWeights() {
+        val active = InterestTag("奇幻", .2)
+        val updated = adjustInterests(listOf(active), past, RecommendationFeedback.Dismiss).single()
+        assertEquals(-.1, updated.adjustment, .0001)
+        assertEquals(.1, updated.weight, .0001)
+        assertTrue(adjustInterests(listOf(active.copy(blocked = true)), past, RecommendationFeedback.Dismiss).isEmpty())
+        assertTrue(adjustInterests(listOf(active.copy(deleted = true)), past, RecommendationFeedback.Dismiss).isEmpty())
+        assertTrue(adjustInterests(interests, past, RecommendationFeedback.Dismiss).isEmpty())
     }
 }

@@ -12,7 +12,8 @@
     <string name="interest_tag">兴趣标签</string>
     <string name="interest_weight">权重 %1$.2f</string>
     <string name="work_tag_edit">编辑标签</string>
-    <string name="work_tag_help">用逗号或顿号分隔，最多 8 个</string>
+    <string name="work_tag_remove">移除 %1$s</string>
+    <string name="interest_length">新标签须为 1～12 个字</string>
     <string name="library_action_busy">正在处理系列…</string>
     <string name="player_seek_retry_hint">音频未就绪。请重试播放后再跳转。</string>
     <string name="player_seek_preparing_hint">正在准备音频。第一段就绪后即可跳转。</string>
@@ -85,8 +86,16 @@
     <string name="favorites_chapter_progress">第 %1$d 章 · %2$s</string>
     <string name="recommend_empty_library">收藏作品后，就能按兴趣找书。</string>
     <string name="recommend_search">根据我的收藏找书</string>
+    <string name="recommend_shortcut">小说推荐</string>
+    <string name="recommend_in_queue">已在听单</string>
+    <string name="recommend_small_sample">收藏样本较少，本次使用轻量推荐。</string>
+    <string name="recommend_batch_size">每批最多 %1$d 条</string>
+    <string name="recommend_feedback_tag">与你想听的作品有共同标签「%1$s」</string>
+    <string name="recommend_feedback_author">此作者有你标为不感兴趣的作品，排序已调低</string>
+    <string name="recommend_author">作者 %1$s</string>
     <string name="recommend_cancel">取消搜索</string>
     <string name="recommend_running">正在找第 %1$d 批作品…</string>
+    <string name="recommend_preparing">正在准备兴趣画像…</string>
     <string name="recommend_privacy">找书会向 Pixiv 和 Bing 发送标签查询，访问少量站外链接以核对正文，并向 Pixiv 查询作品、作者或系列编号。画像、收藏正文和反馈保存在本机。联网可能产生流量费用。</string>
     <string name="recommend_sign_in">在应用浏览器登录 Pixiv 后，可搜索 Pixiv 小说。</string>
     <string name="recommend_limited">请求被限流，已停止此来源。</string>
@@ -117,6 +126,7 @@
     <string name="recommend_reject_directory">目录或搜索页</string>
     <string name="recommend_reject_unreadable">正文无法读取</string>
     <string name="recommend_reject_evidence">小说正文证据不足</string>
+    <string name="recommend_reject_metadata">作品不可用或元数据不足</string>
     <string name="recommend_reject_excluded">已收藏、已在听单或处于推荐冷却期</string>
     <string name="recommend_reject_blocked">包含已屏蔽或删除的标签</string>
     <string name="recommend_reject_score">低于入榜门槛</string>

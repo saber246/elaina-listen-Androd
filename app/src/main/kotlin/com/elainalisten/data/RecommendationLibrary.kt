@@ -15,14 +15,12 @@ internal class RecommendationLibrary(private val database: BookmarkDatabase) {
     val interests = dao.observeInterests()
     val workTags = dao.observeWorks()
 
-    suspend fun refreshCurrent() = refresh(database.bookmarks().observe().first(), database.queue().ordered())
-
     suspend fun pendingPixivTagIds(): List<String> =
         refreshCurrent().values.pendingPixivMetadata()
 
-    suspend fun refresh(bookmarks: List<Bookmark>, queue: List<QueueRow>): Map<String, WorkTags> = mutex.withLock {
+    suspend fun refreshCurrent(): Map<String, WorkTags> = mutex.withLock {
         val previous = dao.works().associateBy { it.workKey }
-        val queued = queue.map { Bookmark.workKey(it.id, it.sourceUrl) }.toSet()
+        val bookmarks = database.bookmarks().observe().first()
         val favorites = database.bookmarks().favorites()
         val works = (bookmarks + favorites.map(FavoriteWork::bookmark)).filterNot(Bookmark::isWebsite)
             .distinctBy { Bookmark.workKey(it.id, it.url) }
@@ -30,11 +28,14 @@ internal class RecommendationLibrary(private val database: BookmarkDatabase) {
         val rows = withContext(Dispatchers.Default) {
             works.map { bookmark ->
                 val key = Bookmark.workKey(bookmark.id, bookmark.url)
-                val old = previous[key]
-                val fingerprint = "${bookmark.article.length}:${bookmark.article.hashCode()}:${bookmark.title}:${bookmark.displayName}"
+                val old = previous[key]?.withTagOverrides()
+                val fingerprint = "2:${bookmark.article.length}:${bookmark.article.hashCode()}:${bookmark.title}:${bookmark.displayName}"
                 if (old?.fingerprint == fingerprint && old.profileAddedAt != null && old.autoTitle != null) return@map old
                 val article = runCatching(bookmark::readArticle).getOrNull()
-                val official = InterestProfile.clean(article?.officialTags.orEmpty()).ifEmpty { old?.pixiv?.unpackTags().orEmpty() }
+                val savedTags = old?.pixiv?.unpackTags().orEmpty()
+                val articleTags = InterestProfile.clean(article?.officialTags.orEmpty())
+                val official = (if (old?.pixivTagsChecked == true) savedTags.ifEmpty { articleTags }
+                    else articleTags.ifEmpty { savedTags }).take(8)
                 val title = listOfNotNull(bookmark.title, bookmark.displayName, article?.pixivSeries?.title).joinToString(" ")
                 val evidence = NovelTags.evidence(title, article).filterKeys { it !in official }
                 val automatic = evidence.keys.take(8 - official.size)
@@ -43,21 +44,47 @@ internal class RecommendationLibrary(private val database: BookmarkDatabase) {
                     pixivTagsChecked = old?.pixivTagsChecked == true,
                     pixivMetadataAttemptedAt = old?.pixivMetadataAttemptedAt,
                     profileAddedAt = old?.profileAddedAt ?: now,
-                    autoTitle = automatic.filter { evidence[it] == TagEvidence.Title }.packTags())
+                    autoTitle = automatic.filter { evidence[it] == TagEvidence.Title }.packTags(),
+                    manualRemoved = old?.manualRemoved)
             }
         }
         database.withTransaction {
-            dao.putWorks(rows.filter { it != previous[it.workKey] })
-            val stored = dao.interests()
-            val liked = favorites.map(FavoriteWork::workKey).toSet()
-            val seeds = rows.map { work -> work.seed(work.workKey in queued, work.workKey in liked) }
-            val calculated = InterestProfile.calculate(seeds, stored, now)
-            if (calculated.toSet() != stored.toSet()) {
-                dao.clearCalculatedInterests()
-                dao.putInterests(calculated)
+            val liked = database.bookmarks().favorites().map(FavoriteWork::workKey).toSet()
+            val activeKeys = savedWorkKeys(liked)
+            for (key in previous.keys - activeKeys) {
+                val row = previous.getValue(key).withTagOverrides()
+                if (row.manual == null && row.manualRemoved == null) {
+                    dao.removeWork(key)
+                } else {
+                    val kept = WorkTags(workKey = key, pixiv = "", auto = "", manual = row.manual,
+                        manualRemoved = row.manualRemoved)
+                    if (kept != row) dao.putWorks(listOf(kept))
+                }
             }
+            val activeRows = rows.filter { it.workKey in activeKeys }
+            dao.putWorks(activeRows.filter { it != previous[it.workKey] })
+            recalculateInterests(activeRows, liked, now)
+            activeRows.associateBy { it.workKey }
         }
-        rows.associateBy { it.workKey }
+    }
+
+    private suspend fun savedWorkKeys(
+        liked: Set<String>? = null,
+    ): Set<String> {
+        val favorites = liked ?: database.bookmarks().favorites().map(FavoriteWork::workKey).toSet()
+        return favorites + database.bookmarks().novelKeys().map { Bookmark.workKey(it.id, it.url) }
+    }
+
+    private suspend fun recalculateInterests(rows: List<WorkTags>, liked: Set<String>, now: Long) {
+        val stored = dao.interests()
+        val queued = database.queue().ordered().map { Bookmark.workKey(it.id, it.sourceUrl) }.toSet()
+        val seeds = rows.filter { it.profileAddedAt != null }
+            .map { work -> work.seed(work.workKey in queued, work.workKey in liked) }
+        val calculated = InterestProfile.calculate(seeds, stored, now)
+        if (calculated.toSet() != stored.toSet()) {
+            dao.clearCalculatedInterests()
+            dao.putInterests(calculated)
+        }
     }
 
     suspend fun readInterests() = dao.interests()
@@ -73,24 +100,32 @@ internal class RecommendationLibrary(private val database: BookmarkDatabase) {
 
     suspend fun selectAndPublish(
         candidates: List<NovelCandidate>, authors: Set<String>, series: Set<String>,
-        excluded: Set<String>, now: Long, batch: Int,
+        excluded: Set<String>, now: Long, batch: Int, limit: Int = defaultRecommendationLimit,
     ): RecommendationSelection = mutex.withLock {
-        val preferences = dao.interests()
-        val feedback = dao.history().filter { it.status != "SHOWN" && RecommendationRank.recent(it, now) }
-        val keys = excluded + feedback.flatMap { listOfNotNull(it.workKey, it.mirrorKey) }
-        val selection = RecommendationRank.select(candidates, preferences, authors, series, keys, now, batch)
-        if (selection.rows.isNotEmpty()) dao.putRecommendations(selection.rows)
-        selection
+        database.withTransaction {
+            val preferences = dao.interests()
+            val history = dao.history()
+            val feedback = RankingFeedback.from(history, System.currentTimeMillis())
+            val recentActions = history.filter { it.status != "SHOWN" && RecommendationRank.recent(it, now) }
+            val keys = excluded + currentRestrictedLinks() + recentActions.flatMap { listOfNotNull(it.workKey, it.mirrorKey) }
+            val selection = RecommendationRank.select(candidates, preferences, authors, series, keys, now, batch, limit, feedback)
+            if (selection.rows.isNotEmpty()) dao.putRecommendations(selection.rows)
+            selection
+        }
     }
 
     suspend fun stillEligible(rows: List<Recommendation>): List<Recommendation> = mutex.withLock {
-        val suppressed = dao.interests().filter { it.blocked || it.deleted }.map { it.tag }.toSet()
+        val suppressed = InterestProfile.suppressedTags(dao.interests())
         val rejected = dao.history().filter { it.status != "SHOWN" }.map { it.workKey }.toSet()
-        val urls = database.bookmarks().observe().first().mapNotNull(Bookmark::url) +
+        val excluded = currentRestrictedLinks() + rejected
+        rows.filter { it.workKey !in excluded && it.tags.unpackTags().none { tag -> InterestProfile.normalize(tag) in suppressed } }
+    }
+
+    private suspend fun currentRestrictedLinks(): Set<String> {
+        val urls = database.bookmarks().novelKeys().mapNotNull(BookmarkKey::url) +
             database.bookmarks().favorites().mapNotNull { it.bookmark.url } +
             database.queue().ordered().mapNotNull { it.sourceUrl }
-        val excluded = urls.filter(WebAddress::isAllowed).map(RecommendationRank::key).toSet() + rejected
-        rows.filter { it.workKey !in excluded && it.tags.unpackTags().none(suppressed::contains) }
+        return urls.filter(WebAddress::isAllowed).map(RecommendationRank::key).toSet()
     }
 
     suspend fun respond(key: String, feedback: RecommendationFeedback): Boolean = mutex.withLock {
@@ -98,14 +133,18 @@ internal class RecommendationLibrary(private val database: BookmarkDatabase) {
             val result = dao.find(key)?.takeIf { it.status == "SHOWN" } ?: return@withTransaction false
             if (feedback == RecommendationFeedback.Want) {
                 val queue = database.queue()
+                val mirrors = result.mirrorKey?.let { fingerprint ->
+                    dao.history().filter { it.mirrorKey == fingerprint }.map { it.workKey }.toSet()
+                }.orEmpty()
                 val alreadyQueued = queue.ordered().any {
-                    it.sourceUrl?.takeIf(com.elainalisten.browser.WebAddress::isAllowed)
-                        ?.let(RecommendationRank::key) == result.workKey
+                    val key = it.sourceUrl?.takeIf(WebAddress::isAllowed)?.let(RecommendationRank::key)
+                    key == result.workKey || key in mirrors
                 }
                 if (!alreadyQueued) queue.append(listOf(QueueEntry.fromLink(result.title, result.url)))
             }
             dao.putInterests(adjustInterests(dao.interests(), result, feedback))
-            dao.putRecommendations(listOf(result.copy(status = feedback.status, feedbackAt = System.currentTimeMillis())))
+            dao.putRecommendations(listOf(result.copy(status = feedback.status, feedbackAt = System.currentTimeMillis(),
+                feedbackRule = 1)))
             true
         }
     }
@@ -113,22 +152,31 @@ internal class RecommendationLibrary(private val database: BookmarkDatabase) {
     suspend fun recordMetadata(
         key: String, tags: List<String>, authorId: String?, authorName: String?, tagsChecked: Boolean = false,
     ) = mutex.withLock {
-        val previous = dao.work(key) ?: WorkTags(key, "", "")
-        val official = InterestProfile.clean(tags).ifEmpty { previous.pixiv.unpackTags() }
-        val auto = previous.auto.unpackTags().filterNot { it in official }.take(8 - official.size)
-        dao.putWorks(listOf(previous.copy(pixiv = official.packTags(), auto = auto.packTags(),
-            authorId = authorId ?: previous.authorId, authorName = authorName ?: previous.authorName,
-            pixivTagsChecked = previous.pixivTagsChecked || tagsChecked)))
+        database.withTransaction {
+            if (key !in savedWorkKeys()) return@withTransaction
+            val previous = (dao.work(key) ?: WorkTags(key, "", "")).withTagOverrides()
+            val official = InterestProfile.clean(tags).ifEmpty { previous.pixiv.unpackTags().take(8) }
+            val auto = previous.auto.unpackTags().filterNot { it in official }.take(8 - official.size)
+            dao.putWorks(listOf(previous.copy(pixiv = official.packTags(), auto = auto.packTags(),
+                authorId = authorId ?: previous.authorId, authorName = authorName ?: previous.authorName,
+                pixivTagsChecked = previous.pixivTagsChecked || tagsChecked)))
+        }
     }
 
-    suspend fun editWork(key: String, tags: String) = mutex.withLock {
-        val previous = dao.work(key) ?: WorkTags(key, "", "")
-        dao.putWorks(listOf(previous.copy(manual = InterestProfile.clean(tags.split(',', '，', '、', '\n')).packTags())))
+    suspend fun editWork(key: String, added: List<String>, removed: List<String>) = mutex.withLock {
+        database.withTransaction {
+            if (added.isEmpty() && removed.isEmpty()) return@withTransaction
+            val liked = database.bookmarks().favorites().map(FavoriteWork::workKey).toSet()
+            val activeKeys = savedWorkKeys(liked)
+            if (key !in activeKeys) return@withTransaction
+            val previous = dao.work(key) ?: WorkTags(key, "", "")
+            dao.putWorks(listOf(previous.editTags(added, removed)))
+            recalculateInterests(dao.works().filter { it.workKey in activeKeys }, liked, System.currentTimeMillis())
+        }
     }
 
     suspend fun editInterest(original: String?, name: String, weight: Double) = mutex.withLock {
-        val tag = InterestProfile.normalize(name)
-        if (tag.isBlank()) return@withLock
+        val tag = if (name == original) name else InterestProfile.manualInput(name) ?: return@withLock
         database.withTransaction {
             val existing = dao.interests().associateBy { it.tag }
             val row = existing[tag] ?: InterestTag(tag, weight)
