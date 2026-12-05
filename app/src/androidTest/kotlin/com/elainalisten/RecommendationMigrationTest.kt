@@ -68,6 +68,9 @@ class RecommendationMigrationTest {
     fun v13UpgradeKeepsLegacyManualTagsIncludingLongNames() = verifyUpgrade(13)
 
     @Test
+    fun v14UpgradeKeepsBookmarksAndResume() = verifyUpgrade(14)
+
+    @Test
     fun lateMetadataCannotReviveRemovedTagsAndPruningKeepsFeedback() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, BookmarkDatabase::class.java).build()

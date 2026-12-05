@@ -386,6 +386,9 @@
     <string name="theme_dark">开启</string>
     <string name="theme_light">关闭</string>
     <string name="cache_title">存储管理</string>
+    <string name="nav_creative">AI 创作</string>
+    <string name="ai_settings">AI 服务设置</string>
+    <string name="ai_continue">续写已有草稿</string>
     <string name="cache_limit">Azure 音频缓存上限</string>
     <string name="cache_megabytes">%1$d MB</string>
     <string name="cache_cleanable">可清理 %1$.2f MB</string>

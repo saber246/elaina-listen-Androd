@@ -24,8 +24,11 @@ class NavigationTest {
         compose.onNodeWithTag("tab-home").assertIsSelected()
 
         compose.onNodeWithText(text(R.string.home_browse_action)).performClick()
-        compose.onNodeWithTag("tab-browser").assertIsSelected()
         compose.onNodeWithText(text(R.string.browser_empty)).assertIsDisplayed()
+        compose.onNodeWithTag("tab-browser").assertDoesNotExist()
+        compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
+        compose.onNodeWithTag("tab-creative").performClick().assertIsSelected()
+        compose.onNodeWithText(text(R.string.ai_continue)).assertIsDisplayed()
 
         compose.onNodeWithTag("tab-player").performClick().assertIsSelected()
         val title = compose.activity.reading.state.value.article?.title ?: text(R.string.player_empty)
@@ -44,7 +47,7 @@ class NavigationTest {
         compose.onNodeWithTag("tab-home").assertIsSelected()
         compose.onNodeWithText(text(R.string.home_browse_action)).assertIsDisplayed()
 
-        compose.onNodeWithTag("tab-browser").performClick().assertIsSelected()
+        compose.onNodeWithText(text(R.string.home_browse_action)).performClick()
         compose.onNodeWithText(text(R.string.browser_empty)).assertIsDisplayed()
     }
 

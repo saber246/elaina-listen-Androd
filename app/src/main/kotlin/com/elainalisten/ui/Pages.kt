@@ -49,6 +49,7 @@ import kotlin.math.roundToInt
 internal fun SettingsPage(
     onOpenVoices: () -> Unit,
     onOpenAzure: () -> Unit,
+    onOpenAi: () -> Unit,
     onOpenMcp: () -> Unit,
     onOpenAbout: () -> Unit,
     reading: ReadingViewModel,
@@ -85,6 +86,7 @@ internal fun SettingsPage(
         CacheSettings()
         VoiceEntry(onOpenVoices)
         Button(onClick = onOpenAzure) { Text(stringResource(R.string.azure_title)) }
+        Button(onClick = onOpenAi) { Text(stringResource(R.string.ai_settings)) }
         Button(onClick = onOpenMcp) { Text(stringResource(R.string.mcp_title)) }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.browser_follow_dark), Modifier.weight(1f))

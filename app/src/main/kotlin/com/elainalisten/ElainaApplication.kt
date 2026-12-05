@@ -5,6 +5,9 @@ import android.content.MutableContextWrapper
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import com.elainalisten.browser.BrowserTabs
+import com.elainalisten.ai.AiSettings
+import com.elainalisten.ai.AiClient
+import com.elainalisten.data.BookmarkDatabase
 import com.elainalisten.data.CoverImages
 import com.elainalisten.mcp.McpActions
 import com.elainalisten.mcp.McpBridge
@@ -28,6 +31,9 @@ open class ElainaApplication : Application() {
     internal val browser get() = tabs.current
     internal val downloads by lazy { AzureDownloads(this, speech) }
     internal val coverImages by lazy { CoverImages(this) }
+    internal val database by lazy { BookmarkDatabase.open(this) }
+    internal val aiSettings by lazy { AiSettings(this) }
+    internal val aiClient by lazy { AiClient(aiSettings) }
     internal val reading by lazy {
         ViewModelProvider.create(models, ViewModelProvider.AndroidViewModelFactory.getInstance(this))
             .get(ReadingViewModel::class)

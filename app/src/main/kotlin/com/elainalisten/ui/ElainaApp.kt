@@ -390,7 +390,7 @@ internal fun ElainaApp(
                         if (destination == Destination.Browser) {
                             BrowserTabActions(tabs) { scope.launch { snackbar.showSnackbar(limit) } }
                         }
-                        if (isTopLevel) {
+                        if (isTopLevel || destination == Destination.Browser) {
                             IconButton(onClick = { open(Destination.Settings) }) {
                                 Icon(
                                     painterResource(Destination.Settings.icon),
@@ -407,7 +407,7 @@ internal fun ElainaApp(
             }
         },
         bottomBar = {
-            if (isTopLevel) {
+            if (isTopLevel || destination == Destination.Browser) {
                 NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surface,
                     tonalElevation = 0.dp,
@@ -481,6 +481,10 @@ internal fun ElainaApp(
                     },
                 )
             }
+            composable(Destination.Creative.route) {
+                CreativePage(onSettings = { open(Destination.AiSettings) })
+            }
+            composable(Destination.AiSettings.route) { AiSettingsPage() }
             composable(Destination.Browser.route) {
                 val browser = tabs.current
                 val page = browser.state
@@ -691,6 +695,7 @@ internal fun ElainaApp(
                 SettingsPage(
                     onOpenVoices = { open(Destination.Voices) },
                     onOpenAzure = { open(Destination.Azure) },
+                    onOpenAi = { open(Destination.AiSettings) },
                     onOpenMcp = { open(Destination.Mcp) },
                     onOpenAbout = { open(Destination.About) },
                     reading = reading,

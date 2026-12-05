@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -41,7 +42,7 @@ class WebsiteLibraryTest {
         runBlocking { assertTrue(reading.saveWebsite(url, title)) }
         try {
             compose.runOnIdle { app.browser.showHome() }
-            compose.onNodeWithTag("tab-browser").performClick()
+            compose.onNodeWithText(text(R.string.home_browse_action)).performScrollTo().performClick()
             compose.onNodeWithText(text(R.string.website_search)).performTextInput(title)
             val card = compose.onNodeWithTag("site-$id")
             card.assertIsDisplayed().performTouchInput { longClick() }
@@ -67,7 +68,7 @@ class WebsiteLibraryTest {
         val article = checkNotNull(com.elainalisten.article.ArticleExtractor.fromText("窗外的雨落在屋檐上。", "听书收藏测试", url))
         val articleId = runBlocking { reading.putBookmark(article) }
         try {
-            compose.onNodeWithTag("tab-browser").performClick()
+            compose.onNodeWithText(text(R.string.home_browse_action)).performScrollTo().performClick()
             compose.onNodeWithContentDescription(text(R.string.browser_home)).performClick()
             compose.onNodeWithTag("browser-save-website").performClick()
             compose.onNodeWithText(text(R.string.website_no_url)).assertIsDisplayed()
@@ -115,7 +116,7 @@ class WebsiteLibraryTest {
     @Test
     fun tabsKeepSeparateAddressesAndEnforceLimit() {
         val app = compose.activity.application as ElainaApplication
-        compose.onNodeWithTag("tab-browser").performClick()
+        compose.onNodeWithText(text(R.string.home_browse_action)).performScrollTo().performClick()
         val initial = app.tabs.current
         compose.runOnIdle { initial.addressInput = "https://example.test/first" }
         compose.onNodeWithTag("browser-add-tab").performClick()

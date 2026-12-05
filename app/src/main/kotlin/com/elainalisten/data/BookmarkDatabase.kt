@@ -23,6 +23,8 @@ import com.elainalisten.article.Pagination
 import com.elainalisten.article.PixivNovel
 import com.elainalisten.article.PixivSeries
 import com.elainalisten.article.ReadableArticle
+import com.elainalisten.ai.CreativeDao
+import com.elainalisten.ai.CreativeProject
 import java.security.MessageDigest
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
@@ -308,8 +310,9 @@ internal class PreserveLikedWorks : AutoMigrationSpec {
 }
 
 @Database(entities = [Bookmark::class, BookmarkFolder::class, ReadingResume::class, QueueEntry::class, QueueCursor::class,
-    StoredPixivCatalog::class, WorkTags::class, InterestTag::class, Recommendation::class, FavoriteWork::class],
-    version = 14,
+    StoredPixivCatalog::class, WorkTags::class, InterestTag::class, Recommendation::class, FavoriteWork::class,
+    CreativeProject::class],
+    version = 15,
     exportSchema = true, autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
@@ -320,12 +323,14 @@ internal class PreserveLikedWorks : AutoMigrationSpec {
         AutoMigration(from = favoritesSchemaVersion, to = 12),
         AutoMigration(from = 12, to = 13),
         AutoMigration(from = 13, to = 14),
+        AutoMigration(from = 14, to = 15),
     ])
 internal abstract class BookmarkDatabase : RoomDatabase() {
     abstract fun bookmarks(): BookmarkDao
     abstract fun queue(): ListeningQueueDao
     abstract fun pixivCatalogs(): PixivCatalogDao
     abstract fun recommendations(): RecommendationDao
+    abstract fun creative(): CreativeDao
 
     companion object {
         fun open(context: Context): BookmarkDatabase =

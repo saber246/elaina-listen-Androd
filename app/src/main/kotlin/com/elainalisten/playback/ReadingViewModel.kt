@@ -28,7 +28,6 @@ import com.elainalisten.browser.WebAddress
 import com.elainalisten.browser.readRecommendedPage
 import com.elainalisten.browser.BrowserSession
 import com.elainalisten.data.Bookmark
-import com.elainalisten.data.BookmarkDatabase
 import com.elainalisten.data.LibraryCover
 import com.elainalisten.data.PixivCatalog
 import com.elainalisten.data.BookmarkFolder
@@ -113,7 +112,7 @@ internal data class ReadingState(
 internal class ReadingViewModel(private val application: Application) : AndroidViewModel(application) {
     private val browser get() = (application as ElainaApplication).browser
     val downloads get() = (application as ElainaApplication).downloads
-    private val database = BookmarkDatabase.open(application)
+    private val database = (application as ElainaApplication).database
     val recommendationLibrary = RecommendationLibrary(database)
     private val bookmarkDao = database.bookmarks()
     private val queueDao = database.queue()

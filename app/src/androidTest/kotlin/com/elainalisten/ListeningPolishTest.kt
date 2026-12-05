@@ -178,7 +178,8 @@ class ListeningPolishTest {
             listOf(R.string.theme_pink, R.string.theme_lavender, R.string.theme_mint, R.string.theme_blue).forEach { label ->
                 compose.onNodeWithText(text(label)).assertIsDisplayed()
             }
-            compose.onNodeWithTag("clear-reading-cache").assertIsDisplayed()
+            compose.onNodeWithTag("clear-reading-cache").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(text(R.string.theme_mint)).performScrollTo()
             compose.onNodeWithText(text(R.string.theme_mint)).performClick().assertIsSelected()
             compose.onNodeWithText(text(R.string.theme_dark)).performClick().assertIsSelected()
             compose.activityRule.scenario.recreate()
@@ -198,8 +199,10 @@ class ListeningPolishTest {
             assertBackground("bookmarks")
             compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
             listOf("home", "browser", "player").forEach { page ->
-                if (page == "browser") compose.runOnIdle { (compose.activity.application as ElainaApplication).browser.showHome() }
-                compose.onNodeWithTag("tab-$page").performClick()
+                if (page == "browser") {
+                    compose.runOnIdle { (compose.activity.application as ElainaApplication).browser.showHome() }
+                    compose.onNodeWithText(text(R.string.home_browse_action)).performScrollTo().performClick()
+                } else compose.onNodeWithTag("tab-$page").performClick()
                 assertBackground(page)
             }
             compose.onNodeWithText(text(R.string.read_original)).performScrollTo().performClick()

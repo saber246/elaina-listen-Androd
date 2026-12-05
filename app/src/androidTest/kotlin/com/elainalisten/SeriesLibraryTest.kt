@@ -1,5 +1,7 @@
 package com.elainalisten
 
+import androidx.compose.ui.test.performScrollTo
+
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -124,7 +126,7 @@ class SeriesLibraryTest {
             </script>
         """.trimIndent()
         try {
-            compose.onNodeWithTag("tab-browser").performClick()
+            compose.onNodeWithText(compose.activity.getString(R.string.home_browse_action)).performScrollTo().performClick()
             compose.runOnIdle { app.browser.view().loadDataWithBaseURL(seriesUrl, fixture, "text/html", "UTF-8", seriesUrl) }
             compose.waitUntil(timeoutMillis = 15_000) { reader.catalogs.value[seriesId]?.entries?.size == 3 }
             appCall {
@@ -191,7 +193,7 @@ class SeriesLibraryTest {
             </script><article>$title</article>
         """.trimIndent()
         try {
-            compose.onNodeWithTag("tab-browser").performClick()
+            compose.onNodeWithText(compose.activity.getString(R.string.home_browse_action)).performScrollTo().performClick()
             compose.runOnIdle { app.browser.view().loadDataWithBaseURL(url, fixture, "text/html", "UTF-8", url) }
             awaitText(R.string.bookmarks_save_series)
             compose.waitUntil(timeoutMillis = 15_000) { reader.catalogs.value[series]?.entries?.size == 3 }

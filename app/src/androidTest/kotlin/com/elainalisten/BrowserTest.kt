@@ -21,6 +21,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.platform.app.InstrumentationRegistry
@@ -127,7 +128,8 @@ class BrowserTest {
             <nav id="fallback">$fallback</nav>
         """.trimIndent()
         fun loadBrowser() {
-            compose.onNodeWithTag("tab-browser").performClick()
+            compose.onNodeWithTag("tab-home").performClick()
+            compose.onNodeWithText(compose.activity.getString(R.string.home_browse_action)).performScrollTo().performClick()
             compose.runOnIdle { browser.view().loadDataWithBaseURL(url, html, "text/html", "UTF-8", url) }
             compose.waitUntil(timeoutMillis = 15_000) { browser.state.url == url && !browser.state.loading }
         }
