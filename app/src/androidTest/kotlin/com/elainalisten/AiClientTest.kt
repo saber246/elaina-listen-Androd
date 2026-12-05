@@ -19,8 +19,8 @@ import org.junit.Test
 
 class AiClientTest {
     @Test fun disabledDoesNotConnectAndConnectionTestSendsOnlyNeutralText() = runBlocking {
-        val context = InstrumentationRegistry.getInstrumentation().context
-        val settings = AiSettings(context)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val settings = AiSettings(context, namespace = "ai-instrumentation")
         val endpoint = AiEndpoint.default
         val count = AtomicInteger()
         val transport = OkHttpClient.Builder().addInterceptor { chain ->

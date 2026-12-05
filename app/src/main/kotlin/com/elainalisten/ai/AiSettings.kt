@@ -33,8 +33,8 @@ internal data class AiEndpoint(val name: String, val url: String, val model: Str
     }
 }
 
-internal class AiSettings(context: Context) {
-    private val preferences = context.getSharedPreferences("ai_options", Context.MODE_PRIVATE)
+internal class AiSettings(context: Context, private val namespace: String = "ai") {
+    private val preferences = context.getSharedPreferences("${namespace}_options", Context.MODE_PRIVATE)
     private val privateDir = context.noBackupFilesDir
     private val enabledState = MutableStateFlow(preferences.getBoolean("enabled", false))
     val enabled = enabledState.asStateFlow()
@@ -91,7 +91,7 @@ internal class AiSettings(context: Context) {
         null
     }
 
-    private fun secretFile(use: AiUse) = AtomicFile(File(privateDir, "ai-${use.name}.credential"))
+    private fun secretFile(use: AiUse) = AtomicFile(File(privateDir, "$namespace-${use.name}.credential"))
 
     private fun key(create: Boolean): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
