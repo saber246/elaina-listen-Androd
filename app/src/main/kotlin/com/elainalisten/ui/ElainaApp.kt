@@ -66,7 +66,7 @@ import com.elainalisten.browser.BrowserSession
 import com.elainalisten.browser.WebAddress
 import com.elainalisten.data.Bookmark
 import com.elainalisten.data.RecommendationRank
-import com.elainalisten.data.missingPixivTagIds
+import com.elainalisten.data.pendingPixivMetadata
 import com.elainalisten.mcp.McpBridge
 import com.elainalisten.playback.ReadingViewModel
 import com.elainalisten.tts.Voice
@@ -575,11 +575,9 @@ internal fun ElainaApp(
             composable(Destination.Recommendations.route) {
                 val workTags by recommendationLibrary.workTags.collectAsStateWithLifecycle(initialValue = emptyList())
                 LaunchedEffect(allBookmarks, allFavorites, allQueue) { recommendationLibrary.refresh(allBookmarks, allQueue) }
-                val pendingTags = remember(bookmarksByWork, workTags) {
-                    missingPixivTagIds(bookmarksByWork.values.map(Bookmark::url),
-                        workTags.associateBy { it.workKey }).size
-                }
-                RecommendationsPage(bookmarksByWork.isNotEmpty() || favorites.isNotEmpty(), interestTags.filter { it.blocked }.map { it.tag }.toSet(),
+                val pendingTags = remember(workTags) { workTags.pendingPixivMetadata().size }
+                RecommendationsPage(bookmarksByWork.isNotEmpty() || favorites.isNotEmpty(),
+                    interestTags.filter { it.blocked || it.deleted }.map { it.tag }.toSet(),
                     onInterests = { open(Destination.Interests) },
                     onOpen = { url -> if (tabs.current.open(url)) open(Destination.Browser) },
                     onFeedback = recommendationLibrary::respond,
@@ -592,9 +590,9 @@ internal fun ElainaApp(
                             allQueue.mapNotNull { it.sourceUrl })
                             .filter(WebAddress::isAllowed).map(RecommendationRank::key).toSet()
                     },
-                    search = { batch, notice ->
+                    search = { batch, report ->
                         novelRecommendations.search(allBookmarks, favorites.values.toList(), allQueue, catalogs,
-                            tabs.items.map { it.state.url }, batch, notice)
+                            batch, report)
                     })
             }
             composable(Destination.Favorites.route) {

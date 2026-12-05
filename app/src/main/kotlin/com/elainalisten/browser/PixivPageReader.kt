@@ -4,6 +4,7 @@ import com.elainalisten.article.PixivEntry
 import com.elainalisten.article.PixivNovel
 import com.elainalisten.article.ReadableArticle
 import java.net.URI
+import java.net.SocketTimeoutException
 import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
@@ -120,8 +121,8 @@ internal class PixivPageReader(private val evaluate: suspend (String) -> JSONObj
                             text += decoder.decode(chunk.value, {stream: true});
                         }
                         window[key] = {value: JSON.parse(text + decoder.decode())};
-                    } catch (_) {
-                        window[key] = {failed: true};
+                    } catch (error) {
+                        window[key] = {failed: true, timedOut: error.name === 'AbortError'};
                     } finally {
                         clearTimeout(deadline);
                     }
@@ -130,7 +131,7 @@ internal class PixivPageReader(private val evaluate: suspend (String) -> JSONObj
             })()
         """.trimIndent()) ?: return null
         if (!started.optBoolean("started")) return null
-        return withTimeoutOrNull(11_000) {
+        val reply = withTimeoutOrNull(11_000) {
             var result: JSONObject
             do {
                 delay(150)
@@ -142,8 +143,12 @@ internal class PixivPageReader(private val evaluate: suspend (String) -> JSONObj
                     })()
                 """.trimIndent()) ?: return@withTimeoutOrNull null
             } while (result.optBoolean("pending"))
-            if (reportStatus && result.has("status")) throw RecommendationHttpError(result.optInt("status"))
-            result.optJSONObject("value")?.takeIf { it.opt("error") == false }
+            result
         }
+        if (reportStatus) {
+            if (reply == null || reply.optBoolean("timedOut")) throw SocketTimeoutException()
+            if (reply.has("status")) throw RecommendationHttpError(reply.optInt("status"))
+        }
+        return reply?.optJSONObject("value")?.takeIf { it.opt("error") == false }
     }
 }

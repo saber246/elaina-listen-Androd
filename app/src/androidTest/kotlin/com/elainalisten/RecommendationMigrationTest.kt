@@ -53,6 +53,9 @@ class RecommendationMigrationTest {
     @Test
     fun existingLikesMigrateAndKeepTheirProgressWithoutTheBookmark() = verifyUpgrade(10)
 
+    @Test
+    fun v11UpgradeKeepsBookmarkProgressAndExistingFeedback() = verifyUpgrade(11)
+
     private fun verifyUpgrade(version: Int) = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -82,6 +85,11 @@ class RecommendationMigrationTest {
                     db.execSQL("INSERT INTO work_tags (workKey,pixiv,auto,manual) VALUES ('one','科幻','','悬疑')")
                 }
                 if (version == 10) db.execSQL("UPDATE bookmarks SET likedAt = 25 WHERE id = 'one'")
+                if (version == 11) {
+                    db.execSQL("""INSERT INTO recommendations
+                        (workKey,title,url,source,tags,matches,sameAuthor,sameSeries,score,status,shownAt,feedbackAt,batch)
+                        VALUES ('past','旧推荐','https://example.test/old','example.test','悬疑','悬疑',0,0,50,'DISMISSED',50,51,1)""")
+                }
                 db.version = schema.getInt("version")
             }
             val db = Room.databaseBuilder(context, BookmarkDatabase::class.java, name).build()
@@ -105,7 +113,14 @@ class RecommendationMigrationTest {
                     assertTrue(db.bookmarks().favorites().isEmpty())
                 }
                 val dao = db.recommendations()
-                assertTrue(dao.history().isEmpty())
+                if (version == 11) {
+                    val previous = dao.history().single()
+                    assertEquals("DISMISSED", previous.status)
+                    assertEquals(51L, previous.feedbackAt)
+                    assertEquals("Legacy", previous.verification)
+                } else {
+                    assertTrue(dao.history().isEmpty())
+                }
                 if (version >= 9) {
                     val tags = checkNotNull(dao.work("one"))
                     assertEquals(listOf("悬疑"), tags.tags())

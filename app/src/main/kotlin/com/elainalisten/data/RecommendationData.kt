@@ -19,6 +19,7 @@ internal data class WorkTags(
     val authorName: String? = null,
     val fingerprint: String? = null,
     @ColumnInfo(defaultValue = "0") val pixivTagsChecked: Boolean = false,
+    val pixivMetadataAttemptedAt: Long? = null,
 ) {
     fun tags(): List<String> = manual?.unpackTags() ?: (pixiv.unpackTags() + auto.unpackTags()).distinct().take(8)
 }
@@ -49,15 +50,20 @@ internal data class Recommendation(
     val shownAt: Long,
     val feedbackAt: Long? = null,
     val batch: Int,
+    @ColumnInfo(defaultValue = "'Legacy'") val verification: String = "Legacy",
+    @ColumnInfo(defaultValue = "''") val recalls: String = "",
+    val authorId: String? = null,
+    val mirrorKey: String? = null,
 )
 
 internal fun String.unpackTags(): List<String> = lineSequence().filter(String::isNotBlank).toList()
 internal fun Iterable<String>.packTags(): String = joinToString("\n")
 
-internal fun missingPixivTagIds(urls: Iterable<String?>, works: Map<String, WorkTags>): List<String> =
-    urls.mapNotNull(PixivNovel::novelId).distinct().sorted().filter { id ->
-        val work = works["pixiv:$id"]
-        work == null || (work.pixiv.isBlank() && !work.pixivTagsChecked)
+internal fun Collection<WorkTags>.pendingPixivMetadata(): List<String> =
+    sortedWith(compareBy<WorkTags> { it.pixivMetadataAttemptedAt }.thenBy { it.workKey }).mapNotNull { work ->
+        if (!work.workKey.startsWith("pixiv:") || work.pixivTagsChecked ||
+            (work.pixiv.isNotBlank() && PixivNovel.validId(work.authorId) != null)) return@mapNotNull null
+        PixivNovel.validId(work.workKey.removePrefix("pixiv:"))
     }
 
 @Dao
@@ -73,6 +79,9 @@ internal interface RecommendationDao {
 
     @Upsert
     suspend fun putWorks(works: List<WorkTags>)
+
+    @Query("UPDATE work_tags SET pixivMetadataAttemptedAt = :now WHERE workKey = :key")
+    suspend fun markMetadataAttempt(key: String, now: Long)
 
     @Query("SELECT * FROM user_interest_tags ORDER BY weight DESC, tag")
     fun observeInterests(): Flow<List<InterestTag>>

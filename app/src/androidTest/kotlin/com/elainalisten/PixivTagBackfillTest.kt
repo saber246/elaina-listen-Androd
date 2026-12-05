@@ -27,7 +27,8 @@ class PixivTagBackfillTest {
             val library = RecommendationLibrary(db)
             for (id in listOf("11", "12", "13")) {
                 val article = ReadableArticle("旧藏 $id", PixivNovel.url(id), listOf(Chapter("", listOf("海边的旧书。"))),
-                    officialTags = if (id == "13") listOf("星际") else emptyList())
+                    officialTags = if (id == "13") listOf("星际") else emptyList(),
+                    authorId = if (id == "13") "13" else null)
                 db.bookmarks().insert(Bookmark(id, article.title, article.sourceUrl, Bookmark.encodeArticle(article),
                     0, 0, 0, 0, 0, "matcha", 1f, System.currentTimeMillis()))
             }

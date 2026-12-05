@@ -8,10 +8,14 @@ import android.webkit.WebViewClient
 import com.elainalisten.article.ArticleExtractor
 import com.elainalisten.article.PageSnapshot
 import com.elainalisten.article.ReadableArticle
+import com.elainalisten.data.RecommendationRejection
 import java.io.IOException
 import java.net.URI
+import java.net.SocketTimeoutException
 import java.util.Base64
 import java.net.URLEncoder
+import java.util.concurrent.FutureTask
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -60,7 +64,7 @@ internal suspend fun <T> withPixivSearchSession(context: Context, action: suspen
                 view.loadDataWithBaseURL("$pixivOrigin/", "<!doctype html><title></title>", "text/html", "UTF-8", null)
             }
         }
-        return action(ready)
+        return action(ready ?: throw SocketTimeoutException())
     } finally {
         view.stopLoading()
         view.destroy()
@@ -82,7 +86,25 @@ internal suspend fun readRecommendedPage(url: String, title: String): ReadableAr
 
 internal data class WebNovelHit(val title: String, val url: String, val snippet: String)
 
-internal suspend fun searchNovelPages(query: String, userAgent: String): List<WebNovelHit> = withContext(Dispatchers.IO) {
+// A cancelled batch stops waiting even if an in-flight socket takes until its own timeout to close.
+private suspend fun <T> recommendationHttp(block: () -> T): T = suspendCancellableCoroutine { continuation ->
+    val task = FutureTask { continuation.resumeWith(runCatching(block)) }
+    continuation.invokeOnCancellation { task.cancel(true) }
+    Dispatchers.IO.dispatch(EmptyCoroutineContext, task)
+}
+
+internal suspend fun probeNovelPage(url: String): WebNovelEvidence = recommendationHttp {
+    val response = Jsoup.connect(url).timeout(5_000).maxBodySize(1_000_000)
+        .ignoreHttpErrors(true).followRedirects(false).execute()
+    if (response.statusCode() != 200) {
+        WebNovelEvidence.Rejected(RecommendationRejection.Unreadable)
+    } else {
+        val page = response.parse()
+        verifyNovelPage(PageSnapshot(url, page.title(), page.outerHtml()))
+    }
+}
+
+internal suspend fun searchNovelPages(query: String, userAgent: String): List<WebNovelHit> = recommendationHttp {
     val reply = Jsoup.connect("https://cn.bing.com/search?q=${searchEncode(query)}&count=10").userAgent(userAgent)
         .timeout(7_000).maxBodySize(500_000).ignoreHttpErrors(true).followRedirects(false).execute()
     if (reply.statusCode() != 200) throw RecommendationHttpError(reply.statusCode())

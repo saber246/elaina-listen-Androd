@@ -29,6 +29,10 @@ import androidx.compose.ui.unit.dp
 import com.elainalisten.R
 import com.elainalisten.data.Recommendation
 import com.elainalisten.data.RecommendationNotice
+import com.elainalisten.data.RecommendationOrigin
+import com.elainalisten.data.RecommendationRejection
+import com.elainalisten.data.RecommendationReport
+import com.elainalisten.data.RecommendationVerification
 import com.elainalisten.data.RecommendationFeedback
 import com.elainalisten.data.unpackTags
 import kotlinx.coroutines.CancellationException
@@ -40,6 +44,7 @@ internal class RecommendationViewState {
     var running by mutableStateOf(false)
     var batches by mutableStateOf(emptyMap<Int, List<Recommendation>>())
     var notices by mutableStateOf(emptySet<RecommendationNotice>())
+    var report by mutableStateOf(RecommendationReport())
     var hidden by mutableStateOf(emptySet<String>())
 }
 
@@ -55,7 +60,7 @@ internal fun RecommendationsPage(
     state: RecommendationViewState = remember { RecommendationViewState() },
     pendingPixivTags: Int = 0,
     backfill: suspend ((RecommendationNotice) -> Unit) -> Unit = {},
-    search: suspend ((Int, List<Recommendation>) -> Unit, (RecommendationNotice) -> Unit) -> Unit,
+    search: suspend ((Int, List<Recommendation>) -> Unit, (RecommendationReport) -> Unit) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var job by remember { mutableStateOf<Job?>(null) }
@@ -108,10 +113,11 @@ internal fun RecommendationsPage(
         state.running = true
         state.batches = emptyMap()
         state.notices = emptySet()
+        state.report = RecommendationReport()
         state.hidden = emptySet()
         job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                search({ index, rows -> state.batches = state.batches + (index to rows) }, { state.notices = state.notices + it })
+                search({ index, rows -> state.batches = state.batches + (index to rows) }, { state.report = it })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -151,15 +157,16 @@ internal fun RecommendationsPage(
                 if (state.running) TextButton(onClick = { job?.cancel() }) { Text(stringResource(R.string.recommend_cancel)) }
             }
             if (!hasBookmarks) Text(stringResource(R.string.recommend_empty_library))
-            else if (state.running) Text(stringResource(R.string.recommend_running, (state.batches.size + 1).coerceAtMost(4)))
+            else if (state.running) Text(stringResource(R.string.recommend_running, state.report.batch))
             Text(stringResource(R.string.recommend_privacy), style = MaterialTheme.typography.bodySmall)
-            state.notices.forEach {
-                Text(stringResource(when (it) {
-                    RecommendationNotice.SignIn -> R.string.recommend_sign_in
-                    RecommendationNotice.Limited -> R.string.recommend_limited
-                    RecommendationNotice.Incomplete -> R.string.recommend_incomplete
-                }))
+            state.notices.forEach { Text(stringResource(it.message())) }
+            state.report.notices.forEach { issue ->
+                val message = stringResource(issue.notice.message())
+                val origin = issue.origin
+                Text(if (origin == null || issue.notice == RecommendationNotice.SignIn) message
+                    else stringResource(R.string.recommend_source_notice, stringResource(origin.label()), message))
             }
+            if (state.report.sources.isNotEmpty()) RecommendationDiagnostics(state.report)
         }
         if (pendingPixivTags > 0 || backfilling || backfillNotice != null) item(key = "pixiv-tags") {
             Text(stringResource(if (backfilling) R.string.pixiv_tags_backfilling else R.string.pixiv_tags_pending,
@@ -169,7 +176,8 @@ internal fun RecommendationsPage(
                 Text(stringResource(when (notice) {
                     RecommendationNotice.SignIn -> R.string.pixiv_tags_sign_in
                     RecommendationNotice.Limited -> R.string.pixiv_tags_limited
-                    RecommendationNotice.Incomplete -> R.string.pixiv_tags_incomplete
+                    RecommendationNotice.Timeout -> R.string.recommend_timeout
+                    else -> R.string.pixiv_tags_incomplete
                 }))
             }
             if (backfilling) {
@@ -186,7 +194,6 @@ internal fun RecommendationsPage(
             }
             item(key = "batch-$index") {
                 Text(stringResource(headings[index - 1]), style = MaterialTheme.typography.titleMedium)
-                if (visible.isEmpty()) Text(stringResource(R.string.recommend_no_results))
             }
             items(visible, key = Recommendation::workKey) { result ->
                 OutlinedCard(onClick = { onOpen(result.url) }) {
@@ -202,6 +209,9 @@ internal fun RecommendationsPage(
                         Text(stringResource(if (result.sameAuthor) R.string.recommend_same_author else R.string.recommend_other_author))
                         if (result.sameSeries) Text(stringResource(R.string.recommend_same_series))
                         Text(stringResource(R.string.recommend_source, result.source))
+                        if (result.verification == RecommendationVerification.ReadableWeb.name) {
+                            Text(stringResource(R.string.recommend_verified))
+                        }
                         FlowRow {
                             TextButton(enabled = result.workKey !in pending,
                                 onClick = { respond(result, RecommendationFeedback.Want) }) {
@@ -218,6 +228,54 @@ internal fun RecommendationsPage(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+private fun RecommendationOrigin.label(): Int = when (this) {
+    RecommendationOrigin.Pixiv -> R.string.recommend_origin_pixiv
+    RecommendationOrigin.Web -> R.string.recommend_origin_web
+}
+
+private fun RecommendationNotice.message(): Int = when (this) {
+    RecommendationNotice.SignIn -> R.string.recommend_sign_in
+    RecommendationNotice.Limited -> R.string.recommend_limited
+    RecommendationNotice.Incomplete -> R.string.recommend_incomplete
+    RecommendationNotice.Timeout -> R.string.recommend_timeout
+    RecommendationNotice.VerificationFailed -> R.string.recommend_verification_failed
+    RecommendationNotice.Budget -> R.string.recommend_budget_reached
+    RecommendationNotice.NoResults -> R.string.recommend_no_results
+}
+
+@Composable
+private fun RecommendationDiagnostics(report: RecommendationReport) {
+    var expanded by remember { mutableStateOf(false) }
+    Text(stringResource(R.string.recommend_budget, report.budget.total, report.budget.queries,
+        report.budget.metadata, report.budget.probes), style = MaterialTheme.typography.bodySmall)
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(stringResource(if (expanded) R.string.recommend_hide_details else R.string.recommend_show_details))
+    }
+    if (expanded) {
+        report.sources.forEach { (origin, source) ->
+            Text(stringResource(R.string.recommend_source_counts, stringResource(origin.label()), source.recalled,
+                source.probed, source.verified, source.ranked))
+            source.queryHits.forEach { (query, count) ->
+                Text(stringResource(R.string.recommend_query_hits, query, count))
+            }
+            source.rejected.toSortedMap().forEach { (reason, count) ->
+                val label = stringResource(when (reason) {
+                    RecommendationRejection.ForeignSource -> R.string.recommend_reject_source
+                    RecommendationRejection.Duplicate -> R.string.recommend_reject_duplicate
+                    RecommendationRejection.Directory -> R.string.recommend_reject_directory
+                    RecommendationRejection.Unreadable -> R.string.recommend_reject_unreadable
+                    RecommendationRejection.NoNovelEvidence -> R.string.recommend_reject_evidence
+                    RecommendationRejection.Excluded -> R.string.recommend_reject_excluded
+                    RecommendationRejection.Blocked -> R.string.recommend_reject_blocked
+                    RecommendationRejection.BelowThreshold -> R.string.recommend_reject_score
+                    RecommendationRejection.BatchLimit -> R.string.recommend_reject_capacity
+                })
+                Text(stringResource(R.string.recommend_reject_count, label, count))
             }
         }
     }

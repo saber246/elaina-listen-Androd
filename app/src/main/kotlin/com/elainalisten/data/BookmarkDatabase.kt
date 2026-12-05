@@ -306,7 +306,7 @@ internal class PreserveLikedWorks : AutoMigrationSpec {
 
 @Database(entities = [Bookmark::class, BookmarkFolder::class, ReadingResume::class, QueueEntry::class, QueueCursor::class,
     StoredPixivCatalog::class, WorkTags::class, InterestTag::class, Recommendation::class, FavoriteWork::class],
-    version = favoritesSchemaVersion,
+    version = 12,
     exportSchema = true, autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
@@ -314,6 +314,7 @@ internal class PreserveLikedWorks : AutoMigrationSpec {
         AutoMigration(from = coverSchemaVersion, to = recommendationSchemaVersion),
         AutoMigration(from = recommendationSchemaVersion, to = likesSchemaVersion),
         AutoMigration(from = likesSchemaVersion, to = favoritesSchemaVersion, spec = PreserveLikedWorks::class),
+        AutoMigration(from = favoritesSchemaVersion, to = 12),
     ])
 internal abstract class BookmarkDatabase : RoomDatabase() {
     abstract fun bookmarks(): BookmarkDao
