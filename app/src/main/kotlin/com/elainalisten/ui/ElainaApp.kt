@@ -362,12 +362,15 @@ internal fun ElainaApp(
         topBar = {
             Column {
                 TopAppBar(
+                    modifier = if (destination == Destination.Browser) Modifier.testTag("browser-top-bar") else Modifier,
                     expandedHeight = if (destination == Destination.Browser) 48.dp else 64.dp,
                     windowInsets = safeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
                     title = {
                         if (destination == Destination.Home) {
                             HomeInputButton { showInput(HomeInputMode.AddressOrText) }
-                        } else Text(stringResource(destination.title), fontWeight = FontWeight.SemiBold)
+                        } else if (destination != Destination.Browser) {
+                            Text(stringResource(destination.title), fontWeight = FontWeight.SemiBold)
+                        }
                     },
                     navigationIcon = {
                         if (!isTopLevel || (destination == Destination.Browser &&
