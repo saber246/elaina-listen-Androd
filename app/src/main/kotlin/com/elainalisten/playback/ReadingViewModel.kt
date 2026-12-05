@@ -1278,6 +1278,28 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         }
     }
 
+    suspend fun queueDownloadSource(entryId: String): ReadableArticle? {
+        val entry = queueDao.find(entryId) ?: return null
+        val stored = entry.snapshot
+        if (stored != null) return withContext(Dispatchers.Default) {
+            runCatching { Bookmark.decodeArticle(entry.snapshotTitle ?: entry.title, entry.snapshotUrl, stored) }.getOrNull()
+        }
+        val source = entry.sourceUrl ?: return null
+        val id = PixivNovel.novelId(source)
+        return if (id != null) loadPixiv(id) else readRecommendedPage(source, entry.title)
+    }
+
+    fun downloadSeries(catalog: PixivCatalog, voice: Voice, length: Int) {
+        downloads.startSeries(catalog, voice, length) { id ->
+            withContext(Dispatchers.Main.immediate) {
+                val saved = bookmarkDao.pixivKeys().firstOrNull { PixivNovel.novelId(it.url) == id }
+                    ?.let { bookmarkDao.find(it.id) }
+                val local = saved?.let { withContext(Dispatchers.Default) { runCatching(it::readArticle).getOrNull() } }
+                local?.takeIf { it.pixivFull && !it.incomplete } ?: loadPixiv(id)
+            }
+        }
+    }
+
     private suspend fun loadPixiv(id: String): ReadableArticle? {
         for (tab in listOfNotNull(readingTab, browser).distinct()) {
             tab.readPixivNovel(id)?.let { return it }

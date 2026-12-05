@@ -22,6 +22,7 @@ internal fun FavoritesPage(
     onResume: (Bookmark) -> Unit,
     onOpenOriginal: (Bookmark) -> Unit,
     onUnlike: (Bookmark) -> Unit,
+    onDownload: (Bookmark) -> Unit = {},
 ) {
     LazyColumn(Modifier.fillMaxSize().testTag("favorites-list"), contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -32,6 +33,7 @@ internal fun FavoritesPage(
                 modifier = Modifier.testTag("favorite-card-${bookmark.id}"), savedSource = bookmark.url,
                 status = listeningStatus(progress[Bookmark.workKey(bookmark.id, bookmark.url)])) {
                 LibraryCardMenu("favorite-actions-${bookmark.id}",
+                    LibraryMenuAction(R.string.library_download_audio, onClick = { onDownload(bookmark) }),
                     LibraryMenuAction(R.string.read_original, onClick = { onOpenOriginal(bookmark) }),
                     LibraryMenuAction(R.string.favorites_remove, onClick = { onUnlike(bookmark) }),
                 )

@@ -45,6 +45,7 @@ import kotlin.math.abs
 @Composable
 internal fun QueuePage(
     reading: ReadingViewModel, catalogs: Map<String, PixivCatalog>, onPlayer: () -> Unit, onFailure: () -> Unit,
+    onDownload: (String) -> Unit,
 ) {
     val entries by reading.queue.collectAsStateWithLifecycle()
     val progress by reading.workProgress.collectAsStateWithLifecycle()
@@ -161,6 +162,7 @@ internal fun QueuePage(
                     seriesDetails = seriesDetails, savedSource = entry.sourceUrl,
                     status = listeningStatus(progress[Bookmark.workKey(entry.id, entry.sourceUrl)])) {
                     LibraryCardMenu("queue-actions-${entry.id}",
+                        LibraryMenuAction(R.string.library_download_audio) { onDownload(entry.id) },
                         LibraryMenuAction(R.string.bookmarks_resume, enabled = !opening) { play(entry.id) },
                         LibraryMenuAction(R.string.queue_remove) { reading.removeQueueEntry(entry.id) },
                         label = R.string.queue_actions)

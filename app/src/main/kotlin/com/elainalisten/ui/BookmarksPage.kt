@@ -61,6 +61,10 @@ internal fun BookmarksPage(
     onAddQueue: (Bookmark) -> Unit,
     onEditTags: (Bookmark) -> Unit,
     onSetLiked: (Bookmark, Boolean) -> Unit,
+    onDownload: (Bookmark) -> Unit,
+    onQueueSeries: (PixivCatalog) -> Unit,
+    onSaveSeries: (PixivCatalog) -> Unit,
+    onDownloadSeries: (PixivCatalog) -> Unit,
 ) {
     val allBookmarks by reading.bookmarks.collectAsStateWithLifecycle()
     val bookmarks = allBookmarks.filterNot(Bookmark::isWebsite)
@@ -126,7 +130,7 @@ internal fun BookmarksPage(
             onMove = { moving = listOf(bookmark.id) }, onRename = { renaming = bookmark },
             onQueue = { onAddQueue(bookmark) }, onRemove = { removing = bookmark },
             onEditTags = { onEditTags(bookmark) },
-            onToggleLike = { onSetLiked(bookmark, !liked) })
+            onToggleLike = { onSetLiked(bookmark, !liked) }, onDownload = { onDownload(bookmark) })
     }
 
     LazyColumn(
@@ -200,6 +204,9 @@ internal fun BookmarksPage(
                         else -> R.string.library_unfinished
                     }) + (heard?.let { " · " + stringResource(R.string.library_series_latest, it) } ?: "")) {
                     LibraryCardMenu("bookmark-series-actions-${catalog.id}",
+                        LibraryMenuAction(R.string.library_queue_series, enabled = catalog.entries.isNotEmpty()) { onQueueSeries(catalog) },
+                        LibraryMenuAction(R.string.library_save_series, enabled = catalog.entries.isNotEmpty()) { onSaveSeries(catalog) },
+                        LibraryMenuAction(R.string.library_download_series, enabled = catalog.entries.isNotEmpty()) { onDownloadSeries(catalog) },
                         LibraryMenuAction(R.string.folder_move, enabled = seriesIds.isNotEmpty()) { moving = seriesIds },
                         LibraryMenuAction(R.string.library_remove_series) { removingSeries = catalog to seriesIds },
                         *failureAction)
@@ -299,7 +306,7 @@ private fun BookmarkPagination(page: Int, lastPage: Int, onPage: (Int) -> Unit) 
 private fun BookmarkCard(
     bookmark: Bookmark, number: Int?, queued: Boolean, liked: Boolean, progress: WorkProgress?, onResume: () -> Unit,
     onMove: () -> Unit, onRename: () -> Unit, onQueue: () -> Unit, onRemove: () -> Unit,
-    onEditTags: () -> Unit, onToggleLike: () -> Unit,
+    onEditTags: () -> Unit, onToggleLike: () -> Unit, onDownload: () -> Unit,
 ) {
     val title = bookmark.displayName ?: if (number == null) bookmark.title
         else stringResource(R.string.series_episode_title, number, bookmark.title)
@@ -307,6 +314,7 @@ private fun BookmarkCard(
     val card = Modifier.testTag("bookmark-card-${bookmark.id}")
     val menu: @Composable () -> Unit = {
         LibraryCardMenu("bookmark-actions-${bookmark.id}",
+            LibraryMenuAction(R.string.library_download_audio, onClick = onDownload),
             *if (number == null) arrayOf(LibraryMenuAction(R.string.folder_move, onClick = onMove)) else emptyArray(),
             LibraryMenuAction(if (queued) R.string.queue_remove else R.string.queue_add, onClick = onQueue),
             LibraryMenuAction(R.string.bookmark_rename, onClick = onRename),

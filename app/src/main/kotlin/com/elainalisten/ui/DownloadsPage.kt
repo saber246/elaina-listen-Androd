@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.elainalisten.R
 import com.elainalisten.article.ReadableArticle
+import com.elainalisten.data.PixivCatalog
 import com.elainalisten.tts.AzureDownloads
 import com.elainalisten.tts.DownloadEstimate
 import com.elainalisten.tts.DownloadItem
@@ -48,7 +49,8 @@ internal fun ArticleDownloadDialog(
 ) {
     val context = LocalContext.current
     val items by downloads.items.collectAsStateWithLifecycle()
-    val busy = items.any(DownloadItem::downloading)
+    val series by downloads.series.collectAsStateWithLifecycle()
+    val busy = items.any(DownloadItem::downloading) || series?.running == true
     val estimate by produceState<DownloadEstimate?>(null, article, length) {
         value = downloads.estimate(article, length)
     }
@@ -94,6 +96,39 @@ internal fun ArticleDownloadDialog(
 }
 
 @Composable
+internal fun SeriesDownloadDialog(
+    downloads: AzureDownloads, catalog: PixivCatalog, onDismiss: () -> Unit, onStart: (Voice) -> Unit,
+) {
+    val items by downloads.items.collectAsStateWithLifecycle()
+    val series by downloads.series.collectAsStateWithLifecycle()
+    val busy = items.any(DownloadItem::downloading) || series?.running == true
+    var voice by remember(catalog.id) { mutableStateOf(Voice.AzureXiaoxiao) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.library_download_series)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(catalog.title, style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.library_series_download_confirm, catalog.entries.distinctBy { it.id }.size))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Voice.entries.filterNot(Voice::isOffline).forEach { option ->
+                        FilterChip(voice == option, { voice = option }, label = { Text(stringResource(option.label)) })
+                    }
+                }
+                if (busy) Text(stringResource(R.string.download_busy))
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onStart(voice) }, enabled = !busy && catalog.entries.isNotEmpty(),
+                modifier = Modifier.testTag("confirm-series-download")) {
+                Text(stringResource(R.string.library_download_series))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss)) } },
+    )
+}
+
+@Composable
 internal fun DownloadsPage(
     downloads: AzureDownloads,
     onPlay: (String) -> Unit,
@@ -102,8 +137,10 @@ internal fun DownloadsPage(
     val context = LocalContext.current
     val items by downloads.items.collectAsStateWithLifecycle()
     val storageError by downloads.storageError.collectAsStateWithLifecycle()
-    val busy = items.any(DownloadItem::downloading)
+    val series by downloads.series.collectAsStateWithLifecycle()
+    val busy = items.any(DownloadItem::downloading) || series?.running == true
     var deleting by remember { mutableStateOf<DownloadItem?>(null) }
+    var confirmRetry by remember { mutableStateOf(false) }
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(20.dp),
@@ -117,6 +154,28 @@ internal fun DownloadsPage(
                 if (items.isEmpty()) Text(stringResource(R.string.download_empty))
                 if (storageError) Text(stringResource(R.string.download_storage_error),
                     color = MaterialTheme.colorScheme.error)
+            }
+        }
+        series?.let { state ->
+            item(key = "series-audio-progress") {
+                OutlinedCard(Modifier.fillMaxWidth().testTag("series-audio-progress")) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(state.title, style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.library_series_download_progress,
+                            state.total, state.completed, state.skipped, state.failed.size))
+                        state.current?.let { Text(stringResource(R.string.library_series_download_current, it.number, it.title)) }
+                        if (state.running) {
+                            val processed = state.completed + state.skipped + state.failed.size
+                            LinearProgressIndicator(progress = { processed.toFloat() / state.total }, Modifier.fillMaxWidth())
+                            TextButton(onClick = downloads::cancelSeries) { Text(stringResource(R.string.download_cancel)) }
+                        } else if (state.failed.isNotEmpty()) {
+                            Text(state.failed.joinToString("、") { it.title }, maxLines = 3)
+                            Button(onClick = { confirmRetry = true }, enabled = !busy) {
+                                Text(stringResource(R.string.library_series_download_retry))
+                            }
+                        }
+                    }
+                }
             }
         }
         items(items, key = DownloadItem::id) { item ->
@@ -149,7 +208,7 @@ internal fun DownloadsPage(
                             item.complete -> Button(onClick = { onPlay(item.id) }) {
                                 Text(stringResource(R.string.download_play))
                             }
-                            item.downloading -> TextButton(onClick = { downloads.cancel(item.id) }) {
+                            item.downloading -> TextButton(onClick = { downloads.cancel(item.id) }, enabled = series?.running != true) {
                                 Text(stringResource(R.string.download_cancel))
                             }
                             else -> Button(onClick = { downloads.resume(item.id) }, enabled = !busy) {
@@ -164,6 +223,19 @@ internal fun DownloadsPage(
                 }
             }
         }
+    }
+    if (confirmRetry) {
+        AlertDialog(
+            onDismissRequest = { confirmRetry = false },
+            title = { Text(stringResource(R.string.library_series_download_retry)) },
+            text = { Text(stringResource(R.string.library_series_download_confirm, series?.failed?.size ?: 0)) },
+            confirmButton = {
+                Button(onClick = { confirmRetry = false; downloads.retrySeries() }, enabled = !busy) {
+                    Text(stringResource(R.string.library_series_download_retry))
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmRetry = false }) { Text(stringResource(R.string.dismiss)) } },
+        )
     }
     deleting?.let { item ->
         AlertDialog(

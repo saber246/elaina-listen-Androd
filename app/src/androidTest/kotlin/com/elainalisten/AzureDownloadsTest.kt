@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.elainalisten.article.Chapter
 import com.elainalisten.article.ReadableArticle
+import com.elainalisten.data.Bookmark
 import com.elainalisten.tts.AzureDownloads
 import com.elainalisten.tts.DownloadItem
 import com.elainalisten.tts.SpeechAudio
@@ -16,10 +17,12 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -47,9 +50,11 @@ class AzureDownloadsTest {
             compose.runOnIdle { reading.playArticle(article, voice = Voice.AzureXiaoxiao) }
             compose.waitUntil(10_000) { reading.state.value.readyParts == 3 }
             compose.runOnIdle { reading.pause() }
-            compose.onNodeWithTag("tab-player").performClick()
-            compose.onNodeWithText(activity.getString(R.string.read_original)).performClick()
-            compose.onNodeWithText(activity.getString(R.string.article_download)).performClick()
+            val id = runBlocking { withContext(Dispatchers.Main.immediate) { reading.putBookmark(article) } }
+            compose.onNodeWithTag("tab-home").performClick()
+            compose.onNodeWithTag("home-bookmarks").performClick()
+            compose.onNodeWithTag("bookmark-actions-$id").performClick()
+            compose.onNodeWithText(activity.getString(R.string.library_download_audio)).performClick()
             compose.onNodeWithText(activity.getString(R.string.download_confirm_title)).assertIsDisplayed()
             awaitText("预估大小", substring = true)
             awaitText("预估耗时", substring = true)
@@ -75,6 +80,7 @@ class AzureDownloadsTest {
             awaitText(activity.getString(R.string.download_play))
         } finally {
             compose.runOnIdle { reading.pause() }
+            runBlocking { reading.removeBookmark(Bookmark.idFor(article)) }
             app.azureSpeechOverride = null
             app.downloads.items.value.firstOrNull { it.title == title }?.let { app.downloads.delete(it.id) }
         }
