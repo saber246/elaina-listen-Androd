@@ -352,6 +352,8 @@
     <string name="matcha_pack_retry">重试下载</string>
     <string name="matcha_pack_cancel">取消下载</string>
     <string name="matcha_pack_delete">删除语音包</string>
+    <string name="matcha_pack_download_failed">下载或校验失败。请检查网络和可用空间，然后重试。</string>
+    <string name="matcha_pack_delete_failed">部分语音包文件未能删除。</string>
     <string name="sleep_title">睡眠定时</string>
     <string name="sleep_remaining">定时剩余 %1$s</string>
     <string name="sleep_minutes">%1$d 分钟后暂停</string>

@@ -70,6 +70,8 @@ internal fun VoicesPage(segmentLength: Int, beforePreview: suspend () -> Unit) {
     var received by remember { mutableStateOf(0L) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
     var downloadError by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var deleteError by remember { mutableStateOf(false) }
 
     fun preview(voice: Voice) {
         if (previewJob != null || textTooLong) return
@@ -111,6 +113,8 @@ internal fun VoicesPage(segmentLength: Int, beforePreview: suspend () -> Unit) {
 
     fun downloadPack() {
         if (downloadJob != null) return
+        received = 0L
+        deleteError = false
         downloadError = false
         downloadJob = scope.launch {
             try {
@@ -184,19 +188,24 @@ internal fun VoicesPage(segmentLength: Int, beforePreview: suspend () -> Unit) {
                             MatchaPack.expectedBytes / 1_000_000))
                         TextButton(onClick = { downloadJob?.cancel() }) { Text(stringResource(R.string.matcha_pack_cancel)) }
                     } else if (!installed) {
-                        TextButton(onClick = ::downloadPack) {
+                        if (downloadError) Text(stringResource(R.string.matcha_pack_download_failed))
+                        TextButton(onClick = ::downloadPack, enabled = !deleting) {
                             Text(stringResource(if (downloadError) R.string.matcha_pack_retry else R.string.matcha_pack_download))
                         }
                     } else {
-                        TextButton(onClick = {
-                            if (previewJob == null) {
-                                scope.launch {
-                                    downloadError = !MatchaSpeech.deletePack(appContext)
+                        TextButton(enabled = previewJob == null && !deleting, onClick = {
+                            deleting = true
+                            scope.launch {
+                                try {
+                                    deleteError = !MatchaSpeech.deletePack(appContext)
                                     installed = MatchaPack.isInstalled(MatchaPack.directory(appContext))
+                                } finally {
+                                    deleting = false
                                 }
                             }
                         }) { Text(stringResource(R.string.matcha_pack_delete)) }
                     }
+                    if (deleteError) Text(stringResource(R.string.matcha_pack_delete_failed))
                 }
             }
         }

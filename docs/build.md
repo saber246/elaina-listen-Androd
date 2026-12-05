@@ -14,7 +14,7 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 
 ## 语音资源
 
-构建会下载并校验锁定版本的 Matcha 模型、声码器、词典和 Sherpa-ONNX 1.12.21 AAR，再把语音资源打进 APK。已验证的下载文件缓存于 `.gradle/matcha`。首次使用 Matcha 可在断网状态完成。
+构建会下载并校验锁定的 Sherpa-ONNX 1.12.21 AAR。APK 不包含 Matcha 模型资源。安装应用后，在「声音选择」下载语音包。语音包通过大小和 SHA-256 校验后保存在应用私有目录，安装后可离线使用。
 
 默认构建 `arm64-v8a` 手机 APK。在 x86_64 模拟器上运行时，将 `'-PelainaAbi=x86_64'` 加到 Gradle 命令。
 

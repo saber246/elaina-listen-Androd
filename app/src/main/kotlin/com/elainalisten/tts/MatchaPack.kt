@@ -3,14 +3,24 @@ package com.elainalisten.tts
 import android.content.Context
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.CookieJar
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 
 internal data class PackFile(val name: String, val url: String, val size: Long, val sha256: String)
 
@@ -28,6 +38,10 @@ internal object MatchaPack {
     )
     val expectedBytes = files.sumOf(PackFile::size)
     private const val marker = "installed-v1"
+    private val changes = Mutex()
+    private val http = OkHttpClient.Builder().cookieJar(CookieJar.NO_COOKIES)
+        .followSslRedirects(false).readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS).build()
 
     fun directory(context: Context): File = File(context.filesDir, "voice-packs/matcha-v1")
     fun isInstalled(directory: File): Boolean = File(directory, marker).isFile &&
@@ -37,25 +51,44 @@ internal object MatchaPack {
     }
 
     suspend fun install(context: Context, progress: (Long, Long) -> Unit) = withContext(Dispatchers.IO) {
-        val directory = directory(context)
+        changes.withLock {
+            val directory = directory(context)
+            if (!isInstalled(directory)) installFiles(directory, files, progress, ::download)
+        }
+    }
+
+    internal suspend fun installFiles(
+        directory: File,
+        entries: List<PackFile>,
+        progress: (Long, Long) -> Unit,
+        fetch: suspend (PackFile, File, (Long) -> Unit) -> Unit,
+    ) {
         check(directory.exists() || directory.mkdirs())
-        File(directory, marker).delete()
+        val installed = File(directory, marker)
+        check(!installed.exists() || installed.delete())
+        val total = entries.sumOf(PackFile::size)
         var completed = 0L
         try {
-            for (entry in files) {
+            for (entry in entries) {
                 currentCoroutineContext().ensureActive()
                 val target = File(directory, entry.name)
                 if (!valid(target, entry)) {
                     val partial = File(directory, "${entry.name}.part")
-                    partial.delete()
-                    download(entry, partial) { bytes -> progress(completed + bytes, expectedBytes) }
-                    check(valid(partial, entry)) { "Voice pack checksum failed for ${entry.name}" }
-                    check(partial.renameTo(target)) { "Cannot install ${entry.name}" }
+                    try {
+                        val received = completed
+                        fetch(entry, partial) { bytes -> progress(received + bytes, total) }
+                        check(valid(partial, entry)) { "Voice pack checksum failed for ${entry.name}" }
+                        currentCoroutineContext().ensureActive()
+                        check(partial.renameTo(target)) { "Cannot install ${entry.name}" }
+                    } finally {
+                        partial.delete()
+                    }
                 }
                 completed += entry.size
-                progress(completed, expectedBytes)
+                progress(completed, total)
             }
-            check(File(directory, marker).createNewFile())
+            currentCoroutineContext().ensureActive()
+            check(installed.createNewFile())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -63,7 +96,7 @@ internal object MatchaPack {
         }
     }
 
-    fun delete(context: Context): Boolean {
+    suspend fun delete(context: Context): Boolean = changes.withLock {
         val directory = directory(context)
         File(directory, marker).delete()
         var removed = true
@@ -73,7 +106,7 @@ internal object MatchaPack {
                 if (file.exists() && !file.delete()) removed = false
             }
         }
-        return removed
+        removed
     }
 
     private fun valid(file: File, entry: PackFile): Boolean {
@@ -91,32 +124,43 @@ internal object MatchaPack {
     }
 
     private suspend fun download(entry: PackFile, target: File, progress: (Long) -> Unit) {
-        val connection = (URL(entry.url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 20_000
-            readTimeout = 20_000
-        }
-        try {
-            check(connection.responseCode == 200)
-            check(connection.url.protocol == "https")
-            connection.inputStream.use { input ->
-                target.outputStream().buffered().use { output ->
-                    val buffer = ByteArray(128 * 1024)
-                    var received = 0L
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        received += count
-                        check(received <= entry.size)
-                        output.write(buffer, 0, count)
-                        progress(received)
+        target.outputStream().use { output ->
+            suspendCancellableCoroutine { continuation ->
+                val request = Request.Builder().url(entry.url).build()
+                check(request.url.isHttps)
+                val call = http.newCall(request)
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        continuation.resumeWithException(e)
                     }
-                    check(received == entry.size)
-                }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        try {
+                            response.use {
+                                check(response.code == 200 && response.request.url.isHttps)
+                                val input = checkNotNull(response.body).byteStream()
+                                check(continuation.isActive)
+                                val buffer = ByteArray(128 * 1024)
+                                var received = 0L
+                                while (true) {
+                                    check(continuation.isActive)
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    received += count
+                                    check(received <= entry.size)
+                                    output.write(buffer, 0, count)
+                                    progress(received)
+                                }
+                                check(received == entry.size)
+                            }
+                            continuation.resume(Unit)
+                        } catch (failure: Exception) {
+                            continuation.resumeWithException(failure)
+                        }
+                    }
+                })
             }
-        } finally {
-            connection.disconnect()
-            if (target.exists() && target.length() != entry.size) target.delete()
         }
     }
 }
