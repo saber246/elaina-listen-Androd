@@ -121,9 +121,10 @@ internal class PixivRecommendationSource(
         if (!optBoolean("available", true)) return null
         val verifiedAuthor = PixivNovel.validId(optString("userId"))
         if (author != null && verifiedAuthor != null && author != verifiedAuthor) return null
-        return NovelCandidate(title, PixivNovel.url(id), PixivNovel.tags(this) + InterestProfile.derive(title),
+        val tags = NovelTags.evidence(title) + InterestProfile.clean(PixivNovel.tags(this)).associateWith { TagEvidence.Official }
+        return NovelCandidate(title, PixivNovel.url(id), tags.keys.toList(),
             verifiedAuthor ?: author, PixivNovel.authorName(this), PixivNovel.validId(optString("seriesId")),
-            recalls = setOf(type))
+            recalls = setOf(type), tagEvidence = tags)
     }
 }
 

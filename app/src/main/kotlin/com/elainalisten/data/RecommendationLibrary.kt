@@ -26,32 +26,32 @@ internal class RecommendationLibrary(private val database: BookmarkDatabase) {
         val favorites = database.bookmarks().favorites()
         val works = (bookmarks + favorites.map(FavoriteWork::bookmark)).filterNot(Bookmark::isWebsite)
             .distinctBy { Bookmark.workKey(it.id, it.url) }
+        val now = System.currentTimeMillis()
         val rows = withContext(Dispatchers.Default) {
             works.map { bookmark ->
                 val key = Bookmark.workKey(bookmark.id, bookmark.url)
                 val old = previous[key]
                 val fingerprint = "${bookmark.article.length}:${bookmark.article.hashCode()}:${bookmark.title}:${bookmark.displayName}"
-                if (old?.fingerprint == fingerprint) return@map old
+                if (old?.fingerprint == fingerprint && old.profileAddedAt != null && old.autoTitle != null) return@map old
                 val article = runCatching(bookmark::readArticle).getOrNull()
                 val official = InterestProfile.clean(article?.officialTags.orEmpty()).ifEmpty { old?.pixiv?.unpackTags().orEmpty() }
                 val title = listOfNotNull(bookmark.title, bookmark.displayName, article?.pixivSeries?.title).joinToString(" ")
-                val automatic = NovelTags.fromArticle(title, article).filterNot { it in official }.take(8 - official.size)
+                val evidence = NovelTags.evidence(title, article).filterKeys { it !in official }
+                val automatic = evidence.keys.take(8 - official.size)
                 WorkTags(key, official.packTags(), automatic.packTags(), old?.manual,
                     article?.authorId ?: old?.authorId, article?.authorName ?: old?.authorName, fingerprint,
                     pixivTagsChecked = old?.pixivTagsChecked == true,
-                    pixivMetadataAttemptedAt = old?.pixivMetadataAttemptedAt)
+                    pixivMetadataAttemptedAt = old?.pixivMetadataAttemptedAt,
+                    profileAddedAt = old?.profileAddedAt ?: now,
+                    autoTitle = automatic.filter { evidence[it] == TagEvidence.Title }.packTags())
             }
         }
         database.withTransaction {
             dao.putWorks(rows.filter { it != previous[it.workKey] })
             val stored = dao.interests()
             val liked = favorites.map(FavoriteWork::workKey).toSet()
-            val seeds = works.zip(rows).map { (bookmark, work) ->
-                InterestProfile.Seed(work.tags(), bookmark.completed,
-                    bookmark.completed || bookmark.hasListeningProgress(),
-                    work.workKey in queued, bookmark.updatedAt, work.workKey in liked)
-            }
-            val calculated = InterestProfile.calculate(seeds, stored, System.currentTimeMillis())
+            val seeds = rows.map { work -> work.seed(work.workKey in queued, work.workKey in liked) }
+            val calculated = InterestProfile.calculate(seeds, stored, now)
             if (calculated.toSet() != stored.toSet()) {
                 dao.clearCalculatedInterests()
                 dao.putInterests(calculated)
@@ -72,13 +72,13 @@ internal class RecommendationLibrary(private val database: BookmarkDatabase) {
     }
 
     suspend fun selectAndPublish(
-        candidates: List<NovelCandidate>, authors: Set<String>, series: Set<String>, hosts: Set<String>,
+        candidates: List<NovelCandidate>, authors: Set<String>, series: Set<String>,
         excluded: Set<String>, now: Long, batch: Int,
     ): RecommendationSelection = mutex.withLock {
         val preferences = dao.interests()
         val feedback = dao.history().filter { it.status != "SHOWN" && RecommendationRank.recent(it, now) }
         val keys = excluded + feedback.flatMap { listOfNotNull(it.workKey, it.mirrorKey) }
-        val selection = RecommendationRank.select(candidates, preferences, authors, series, hosts, keys, now, batch)
+        val selection = RecommendationRank.select(candidates, preferences, authors, series, keys, now, batch)
         if (selection.rows.isNotEmpty()) dao.putRecommendations(selection.rows)
         selection
     }

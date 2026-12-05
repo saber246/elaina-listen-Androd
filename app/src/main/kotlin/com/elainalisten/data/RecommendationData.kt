@@ -20,8 +20,20 @@ internal data class WorkTags(
     val fingerprint: String? = null,
     @ColumnInfo(defaultValue = "0") val pixivTagsChecked: Boolean = false,
     val pixivMetadataAttemptedAt: Long? = null,
+    val profileAddedAt: Long? = null,
+    val autoTitle: String? = null,
 ) {
     fun tags(): List<String> = manual?.unpackTags() ?: (pixiv.unpackTags() + auto.unpackTags()).distinct().take(8)
+
+    fun seed(queued: Boolean, liked: Boolean) = InterestProfile.Seed(tags(), queued, checkNotNull(profileAddedAt), liked,
+        tags().associateWith { tag ->
+            when {
+                manual != null -> TagEvidence.Manual
+                tag in pixiv.unpackTags() -> TagEvidence.Official
+                tag in autoTitle.orEmpty().unpackTags() -> TagEvidence.Title
+                else -> TagEvidence.Body
+            }
+        })
 }
 
 @Entity(tableName = "user_interest_tags")
@@ -54,6 +66,7 @@ internal data class Recommendation(
     @ColumnInfo(defaultValue = "''") val recalls: String = "",
     val authorId: String? = null,
     val mirrorKey: String? = null,
+    @ColumnInfo(defaultValue = "''") val tagProvenance: String = "",
 )
 
 internal fun String.unpackTags(): List<String> = lineSequence().filter(String::isNotBlank).toList()

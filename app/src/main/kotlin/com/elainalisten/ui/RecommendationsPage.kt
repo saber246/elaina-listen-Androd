@@ -33,6 +33,7 @@ import com.elainalisten.data.RecommendationOrigin
 import com.elainalisten.data.RecommendationRejection
 import com.elainalisten.data.RecommendationReport
 import com.elainalisten.data.RecommendationVerification
+import com.elainalisten.data.TagEvidence
 import com.elainalisten.data.RecommendationFeedback
 import com.elainalisten.data.unpackTags
 import kotlinx.coroutines.CancellationException
@@ -205,8 +206,20 @@ internal fun RecommendationsPage(
                             else -> R.string.recommend_fit_low
                         }))
                         val tags = result.matches.unpackTags().take(3).joinToString("、")
-                        Text(stringResource(R.string.recommend_tags, tags.ifBlank { stringResource(R.string.recommend_no_match) }))
-                        Text(stringResource(if (result.sameAuthor) R.string.recommend_same_author else R.string.recommend_other_author))
+                        if (tags.isNotBlank()) Text(stringResource(R.string.recommend_tags, tags))
+                        val evidence = result.tagProvenance.unpackTags().mapNotNull { entry ->
+                            val source = TagEvidence.entries.firstOrNull { it.name == entry.substringBefore('\t') }
+                            val label = when (source) {
+                                TagEvidence.Manual -> R.string.recommend_tag_manual
+                                TagEvidence.Official -> R.string.recommend_tag_official
+                                TagEvidence.Body -> R.string.recommend_tag_body
+                                TagEvidence.Title -> R.string.recommend_tag_title
+                                null -> return@mapNotNull null
+                            }
+                            stringResource(R.string.recommend_tag_evidence, entry.substringAfter('\t'), stringResource(label))
+                        }.joinToString("、")
+                        if (evidence.isNotBlank()) Text(evidence, style = MaterialTheme.typography.bodySmall)
+                        if (result.sameAuthor) Text(stringResource(R.string.recommend_same_author))
                         if (result.sameSeries) Text(stringResource(R.string.recommend_same_series))
                         Text(stringResource(R.string.recommend_source, result.source))
                         if (result.verification == RecommendationVerification.ReadableWeb.name) {

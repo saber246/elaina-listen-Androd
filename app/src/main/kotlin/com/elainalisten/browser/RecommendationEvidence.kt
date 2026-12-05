@@ -4,8 +4,10 @@ import com.elainalisten.article.ArticleExtractor
 import com.elainalisten.article.PageSnapshot
 import com.elainalisten.data.NovelCandidate
 import com.elainalisten.data.NovelTags
+import com.elainalisten.data.InterestProfile
 import com.elainalisten.data.RecommendationRejection
 import com.elainalisten.data.RecommendationVerification
+import com.elainalisten.data.TagEvidence
 import java.security.MessageDigest
 import java.text.Normalizer
 import java.util.Locale
@@ -65,6 +67,10 @@ internal fun verifyNovelPage(page: PageSnapshot): WebNovelEvidence {
         "mirror:" + MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
             .joinToString("") { byte -> "%02x".format(byte) }
     }
-    return WebNovelEvidence.Verified(NovelCandidate(article.title, page.url, NovelTags.fromArticle(article.title, article),
-        authorName = author, verification = RecommendationVerification.ReadableWeb, mirrorKey = mirrorKey))
+    val publisherTags = document.select("meta[property=article:tag], main a[rel=tag], article a[rel=tag]")
+        .map { it.attr("content").ifBlank { it.text() } }
+    val tags = NovelTags.evidence(article.title, article) +
+        InterestProfile.clean(publisherTags).associateWith { TagEvidence.Official }
+    return WebNovelEvidence.Verified(NovelCandidate(article.title, page.url, tags.keys.toList(),
+        authorName = author, verification = RecommendationVerification.ReadableWeb, mirrorKey = mirrorKey, tagEvidence = tags))
 }

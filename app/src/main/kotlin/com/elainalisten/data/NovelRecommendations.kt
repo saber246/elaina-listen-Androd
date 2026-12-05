@@ -73,7 +73,6 @@ internal class NovelRecommendations(
         val works = library.refresh(bookmarks, queue).values
         val interests = library.readInterests()
         val urls = (saved.mapNotNull(Bookmark::url) + queue.mapNotNull { it.sourceUrl }).filter(WebAddress::isAllowed)
-        val hosts = urls.map(RecommendationRank::host).toSet()
         val now = System.currentTimeMillis()
         val excluded = urls.map(RecommendationRank::key).toSet() + library.history()
             .filter { RecommendationRank.recent(it, now) }.flatMap { listOfNotNull(it.workKey, it.mirrorKey) }
@@ -89,7 +88,7 @@ internal class NovelRecommendations(
         }
         val web = WebRecommendationSource({ query -> searchNovelPages(query, WebSettings.getDefaultUserAgent(context)) }, ::probeNovelPage)
         RecommendationRun(pixiv, web).search(plans, { batch, candidates, previous ->
-            library.selectAndPublish(candidates, authors.toSet(), series, hosts, excluded + previous, now, batch)
+            library.selectAndPublish(candidates, authors.toSet(), series, excluded + previous, now, batch)
         }, onBatch, onUpdate, library::stillEligible)
         if (updatedMetadata) library.refreshCurrent()
     }

@@ -130,9 +130,12 @@
     <string name="recommend_fit_medium">比较配</string>
     <string name="recommend_fit_low">可以试试</string>
     <string name="recommend_tags">匹配标签 %1$s</string>
-    <string name="recommend_no_match">无</string>
     <string name="recommend_same_author">与你收藏的作品作者相同</string>
-    <string name="recommend_other_author">未匹配到同作者</string>
+    <string name="recommend_tag_evidence">%1$s（%2$s）</string>
+    <string name="recommend_tag_manual">手动标签</string>
+    <string name="recommend_tag_official">原站标签</string>
+    <string name="recommend_tag_body">正文推断</string>
+    <string name="recommend_tag_title">标题推断</string>
     <string name="recommend_same_series">与你收藏的作品同系列</string>
     <string name="recommend_source">来源 %1$s</string>
     <string name="download_confirm_title">下载整篇音频</string>

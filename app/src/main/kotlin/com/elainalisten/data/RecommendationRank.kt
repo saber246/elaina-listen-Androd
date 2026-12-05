@@ -7,7 +7,10 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 internal enum class RecommendationVerification { Legacy, PixivListing, PixivSeries, ReadableWeb }
-internal enum class RecallType { TAG_SEARCH, SAME_AUTHOR, SAME_SERIES, RELATED_TAG, EXPLORE }
+internal enum class RecallType(val points: Int) {
+    TAG_SEARCH(10), SAME_AUTHOR(8), SAME_SERIES(8), RELATED_TAG(6), EXPLORE(3),
+}
+internal enum class TagEvidence(val confidence: Double) { Title(.5), Body(.75), Official(1.0), Manual(1.0) }
 
 internal data class NovelCandidate(
     val title: String,
@@ -19,15 +22,30 @@ internal data class NovelCandidate(
     val verification: RecommendationVerification = RecommendationVerification.PixivListing,
     val recalls: Set<RecallType> = emptySet(),
     val mirrorKey: String? = null,
+    val tagEvidence: Map<String, TagEvidence> = emptyMap(),
 ) {
     val origin: RecommendationOrigin get() =
         if (verification == RecommendationVerification.ReadableWeb) RecommendationOrigin.Web else RecommendationOrigin.Pixiv
+
+    fun evidence(): Map<String, TagEvidence> = tags.mapNotNull { tag ->
+        val source = tagEvidence[tag] ?: TagEvidence.Official
+        val normalized = InterestProfile.normalize(tag)
+        normalized.takeIf(String::isNotBlank)?.let { it to source }
+    }.groupBy({ it.first }, { it.second }).mapValues { (_, sources) -> sources.max() }
 }
 
 internal data class RecommendationSelection(
     val rows: List<Recommendation>,
     val ranked: List<NovelCandidate>,
     val rejected: List<Pair<NovelCandidate, RecommendationRejection>>,
+)
+
+internal data class RecommendationScore(
+    val points: Int,
+    val matches: List<Pair<InterestTag, TagEvidence>>,
+    val sameAuthor: Boolean,
+    val sameSeries: Boolean,
+    val recalls: Set<RecallType>,
 )
 
 internal object RecommendationRank {
@@ -45,31 +63,51 @@ internal object RecommendationRank {
     fun host(url: String): String = URI(url).host.lowercase(Locale.ROOT).removePrefix("www.")
 
     fun eligible(tags: List<InterestTag>): List<InterestTag> =
-        tags.filter { !it.deleted && !it.blocked && it.weight >= .15 }
+        tags.filter { !it.deleted && !it.blocked && it.weight.isFinite() && it.weight >= .15 }
             .sortedWith(compareByDescending<InterestTag> { it.weight }.thenBy { it.tag }).take(20)
 
     fun recent(previous: Recommendation, now: Long): Boolean =
         (previous.status == "DISMISSED" && now - (previous.feedbackAt ?: previous.shownAt) < 90 * dayMs) ||
             now - previous.shownAt < 30 * dayMs
 
-    fun rank(
-        candidates: List<NovelCandidate>, interests: List<InterestTag>, authors: Set<String>, series: Set<String>,
-        knownHosts: Set<String>, excluded: Set<String>, now: Long, batch: Int,
-    ): List<Recommendation> = select(candidates, interests, authors, series, knownHosts, excluded, now, batch).rows
+    fun score(candidate: NovelCandidate, interests: List<InterestTag>, authors: Set<String>, series: Set<String>): RecommendationScore =
+        scoreWithProfile(candidate, eligible(interests).take(5), authors, series)
+
+    private fun scoreWithProfile(
+        candidate: NovelCandidate, profile: List<InterestTag>, authors: Set<String>, series: Set<String>,
+    ): RecommendationScore {
+        val tags = candidate.evidence()
+        val matches = profile.mapNotNull { interest -> tags[interest.tag]?.let { interest to it } }
+        val denominator = profile.sumOf { it.weight }
+        val numerator = matches.sumOf { (interest, evidence) -> interest.weight * evidence.confidence }
+        val tagPoints = if (denominator <= 0.0) 0.0 else 60 * (numerator / denominator).coerceIn(0.0, 1.0)
+        val pixiv = PixivNovel.novelId(candidate.url) != null
+        val sameAuthor = pixiv && PixivNovel.validId(candidate.authorId)?.let(authors::contains) == true
+        val sameSeries = pixiv && PixivNovel.validId(candidate.seriesId)?.let(series::contains) == true
+        val recalls = candidate.recalls.filter {
+            when (it) {
+                RecallType.SAME_AUTHOR -> sameAuthor
+                RecallType.SAME_SERIES -> sameSeries
+                else -> true
+            }
+        }.toSet()
+        val points = (tagPoints + (if (sameAuthor) 20 else 0) + (if (sameSeries) 10 else 0) +
+            (recalls.maxOfOrNull { it.points } ?: 0)).roundToInt()
+        return RecommendationScore(points, matches, sameAuthor, sameSeries, recalls)
+    }
 
     fun select(
         candidates: List<NovelCandidate>, interests: List<InterestTag>, authors: Set<String>, series: Set<String>,
-        knownHosts: Set<String>, excluded: Set<String>, now: Long, batch: Int,
+        excluded: Set<String>, now: Long, batch: Int,
     ): RecommendationSelection {
-        val active = eligible(interests)
+        val profile = eligible(interests).take(5)
         val blocked = interests.filter { it.blocked || it.deleted }.map { it.tag }.toSet()
-        val denominator = active.firstOrNull()?.weight?.times(1.5) ?: 1.0
         val rejected = mutableListOf<Pair<NovelCandidate, RecommendationRejection>>()
         val allowed = candidates.filter { WebAddress.isAllowed(it.url) && it.title.isNotBlank() }
         val unique = deduplicateCandidates(allowed, rejected)
         val scored = unique.mapNotNull { candidate ->
             val key = key(candidate.url)
-            val tags = candidate.tags.map(InterestProfile::normalize).filter(String::isNotBlank).distinct()
+            val tags = candidate.evidence().keys
             if (key in excluded || candidate.mirrorKey in excluded) {
                 rejected += candidate to RecommendationRejection.Excluded
                 return@mapNotNull null
@@ -78,22 +116,19 @@ internal object RecommendationRank {
                 rejected += candidate to RecommendationRejection.Blocked
                 return@mapNotNull null
             }
-            val matches = active.filter { it.tag in tags }
-            val sameAuthor = candidate.authorId in authors
-            val sameSeries = candidate.seriesId in series
-            val source = host(candidate.url)
-            val sourceValue = if (source in knownHosts || PixivNovel.novelId(candidate.url) != null) 10 else 6
-            val score = (60 * (matches.sumOf { it.weight } / denominator).coerceAtMost(1.0) +
-                (if (sameAuthor) 20 else 0) + (if (sameSeries) 10 else 0) + sourceValue).roundToInt()
-            if (score < 30) {
+            val score = scoreWithProfile(candidate, profile, authors, series)
+            if (score.points < 30 && !score.sameSeries) {
                 rejected += candidate to RecommendationRejection.BelowThreshold
                 return@mapNotNull null
             }
-            candidate to Recommendation(key, candidate.title, candidate.url, source, tags.packTags(),
-                matches.take(3).map { it.tag }.packTags(), candidate.authorName, sameAuthor, sameSeries, score,
-                shownAt = now, batch = batch, verification = candidate.verification.name,
-                recalls = candidate.recalls.map { it.name }.sorted().packTags(),
-                authorId = candidate.authorId, mirrorKey = candidate.mirrorKey)
+            val matches = score.matches.take(3)
+            candidate to Recommendation(key, candidate.title, candidate.url, host(candidate.url), tags.packTags(),
+                matches.map { it.first.tag }.packTags(), candidate.authorName, score.sameAuthor, score.sameSeries,
+                score.points, shownAt = now, batch = batch, verification = candidate.verification.name,
+                recalls = score.recalls.map { it.name }.sorted().packTags(),
+                authorId = PixivNovel.validId(candidate.authorId).takeIf { candidate.origin == RecommendationOrigin.Pixiv },
+                mirrorKey = candidate.mirrorKey,
+                tagProvenance = matches.map { (interest, evidence) -> "${evidence.name}\t${interest.tag}" }.packTags())
         }.sortedWith(compareByDescending<Pair<NovelCandidate, Recommendation>> { it.second.score }
             .thenBy { it.second.title }.thenBy { it.second.workKey })
         val ranked = scored.take(10)

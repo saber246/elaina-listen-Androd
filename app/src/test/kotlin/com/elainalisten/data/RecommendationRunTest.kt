@@ -154,5 +154,5 @@ class RecommendationRunTest {
         verification = RecommendationVerification.ReadableWeb)
 
     private suspend fun rank(batch: Int, candidates: List<NovelCandidate>, excluded: Set<String>) =
-        RecommendationRank.select(candidates, interests, emptySet(), emptySet(), emptySet(), excluded, 0, batch)
+        RecommendationRank.select(candidates, interests, emptySet(), emptySet(), excluded, 0, batch)
 }

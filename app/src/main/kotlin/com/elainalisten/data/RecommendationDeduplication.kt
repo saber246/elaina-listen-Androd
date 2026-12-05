@@ -7,8 +7,11 @@ internal fun deduplicateCandidates(
     fun merge(group: List<NovelCandidate>): NovelCandidate {
         val first = group.first()
         rejected += group.drop(1).map { it to RecommendationRejection.Duplicate }
+        val evidence = group.flatMap { it.evidence().entries }.groupBy({ it.key }, { it.value })
+            .mapValues { (_, sources) -> sources.max() }
         return first.copy(
-            tags = group.flatMap { it.tags }.distinct(),
+            tags = evidence.keys.toList(),
+            tagEvidence = evidence,
             authorId = group.mapNotNull { it.authorId }.distinct().singleOrNull(),
             authorName = group.mapNotNull { it.authorName }.distinct().singleOrNull(),
             seriesId = group.mapNotNull { it.seriesId }.distinct().singleOrNull(),
