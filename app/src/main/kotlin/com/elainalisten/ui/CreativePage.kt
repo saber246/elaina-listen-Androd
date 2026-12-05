@@ -30,18 +30,27 @@ internal fun CreativePage(onSettings: () -> Unit) {
     val app = LocalContext.current.applicationContext as ElainaApplication
     val dao = app.database.creative()
     val projects by remember(dao) { dao.projects() }.collectAsStateWithLifecycle(emptyList())
+    val outlines = app.database.outlines()
+    val planned by remember(outlines) { outlines.projects() }.collectAsStateWithLifecycle(emptyList())
     var opened by remember { mutableStateOf<CreativeProject?>(null) }
+    var openedOutline by remember { mutableStateOf<OutlineProject?>(null) }
     val current = opened
+    val outline = openedOutline
     if (current != null) {
         key(current.id) { ContinuationEditor(app, current, onClose = { opened = null }, onSettings) }
+    } else if (outline != null) {
+        key(outline.id) { OutlinePage(app, outline, onClose = { openedOutline = null }) }
     } else {
         PageColumn {
             Button(onClick = { opened = CreativeProject() }) { Text(stringResource(R.string.ai_continue)) }
+            Button(onClick = { openedOutline = OutlineProject() }) { Text("从大纲开始") }
             TextButton(onClick = onSettings) { Text(stringResource(R.string.ai_settings)) }
             Text("最近项目", style = MaterialTheme.typography.titleMedium)
-            if (projects.isEmpty()) Text("还没有本机草稿。")
-            projects.forEach { project ->
-                TextButton(onClick = { opened = project }) { Text(project.title.ifBlank { "未命名草稿" }) }
+            if (projects.isEmpty() && planned.isEmpty()) Text("还没有本机项目。")
+            val recent = projects.map { Triple(it.updatedAt, it.title.ifBlank { "未命名草稿" }, { opened = it }) } +
+                planned.map { Triple(it.updatedAt, it.title.ifBlank { "未命名大纲" }, { openedOutline = it }) }
+            recent.sortedByDescending { it.first }.forEach { (_, title, open) ->
+                TextButton(onClick = open) { Text(title) }
             }
         }
     }
