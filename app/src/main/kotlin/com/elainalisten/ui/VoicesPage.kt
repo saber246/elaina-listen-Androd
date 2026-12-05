@@ -45,6 +45,8 @@ import com.elainalisten.tts.PreviewAudio
 import com.elainalisten.tts.SpeechText
 import com.elainalisten.tts.Voice
 import com.elainalisten.tts.VoicePreferences
+import com.elainalisten.tts.MatchaPack
+import com.elainalisten.tts.MatchaPackMissingException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,6 +65,10 @@ internal fun VoicesPage(segmentLength: Int, beforePreview: suspend () -> Unit) {
     var textTooLong by rememberSaveable { mutableStateOf(false) }
     var previewJob by remember { mutableStateOf<Job?>(null) }
     var status by remember { mutableStateOf<PreviewStatus>(PreviewStatus.Idle) }
+    var installed by remember { mutableStateOf(MatchaPack.isInstalled(MatchaPack.directory(appContext))) }
+    var received by remember { mutableStateOf(0L) }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
+    var downloadError by remember { mutableStateOf(false) }
 
     fun preview(voice: Voice) {
         if (previewJob != null || textTooLong) return
@@ -88,6 +94,8 @@ internal fun VoicesPage(segmentLength: Int, beforePreview: suspend () -> Unit) {
                 throw cancelled
             } catch (error: AzureSpeechException) {
                 status = PreviewStatus.AzureFailed(error.reason.message)
+            } catch (_: MatchaPackMissingException) {
+                status = PreviewStatus.Failed
             } catch (error: Exception) {
                 Log.e("AzurePreview", "Preview failed (${error.javaClass.simpleName})")
                 status = PreviewStatus.Failed
@@ -96,6 +104,23 @@ internal fun VoicesPage(segmentLength: Int, beforePreview: suspend () -> Unit) {
                 status = PreviewStatus.Failed
             } finally {
                 previewJob = null
+            }
+        }
+    }
+
+    fun downloadPack() {
+        if (downloadJob != null) return
+        downloadError = false
+        downloadJob = scope.launch {
+            try {
+                MatchaPack.install(appContext) { bytes, _ -> received = bytes }
+                installed = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                downloadError = true
+            } finally {
+                downloadJob = null
             }
         }
     }
@@ -142,13 +167,33 @@ internal fun VoicesPage(segmentLength: Int, beforePreview: suspend () -> Unit) {
                 VoiceCard(
                     voice = voice,
                     selected = voice == defaultVoice,
-                    canPreview = previewJob == null && !textTooLong,
+                    canPreview = previewJob == null && !textTooLong && (!voice.isOffline || installed),
                     onSelect = {
                         preferences.defaultVoice = voice
                         defaultVoice = voice
                     },
                     onPreview = { preview(voice) },
                 )
+                if (voice == Voice.Matcha) {
+                    Text(stringResource(R.string.matcha_pack_status,
+                        MatchaPack.expectedBytes / 1_000_000, if (installed) stringResource(R.string.matcha_pack_installed)
+                            else stringResource(R.string.matcha_pack_missing)))
+                    if (downloadJob != null) {
+                        Text(stringResource(R.string.matcha_pack_progress, received / 1_000_000,
+                            MatchaPack.expectedBytes / 1_000_000))
+                        TextButton(onClick = { downloadJob?.cancel() }) { Text(stringResource(R.string.matcha_pack_cancel)) }
+                    } else if (!installed) {
+                        TextButton(onClick = ::downloadPack) {
+                            Text(stringResource(if (downloadError) R.string.matcha_pack_retry else R.string.matcha_pack_download))
+                        }
+                    } else {
+                        TextButton(onClick = {
+                            if (previewJob == null) {
+                                installed = !MatchaPack.delete(appContext)
+                            }
+                        }) { Text(stringResource(R.string.matcha_pack_delete)) }
+                    }
+                }
             }
         }
         PreviewFeedback(status, canStop = previewJob != null && status != PreviewStatus.Stopping) {

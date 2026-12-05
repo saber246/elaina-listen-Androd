@@ -343,7 +343,15 @@
     <string name="website_already_saved">这个网址已在浏览器首页收藏</string>
     <string name="website_save_error">无法保存网址，请重试</string>
     <string name="matcha_voice">Matcha 中文女声</string>
-    <string name="matcha_details">普通话 · 内置离线语音，可断网朗读</string>
+    <string name="matcha_details">普通话 · 下载语音包后可断网朗读</string>
+    <string name="matcha_pack_status">语音包约 %1$d MB · %2$s</string>
+    <string name="matcha_pack_installed">已安装</string>
+    <string name="matcha_pack_missing">未安装</string>
+    <string name="matcha_pack_progress">已下载 %1$d / %2$d MB</string>
+    <string name="matcha_pack_download">下载语音包</string>
+    <string name="matcha_pack_retry">重试下载</string>
+    <string name="matcha_pack_cancel">取消下载</string>
+    <string name="matcha_pack_delete">删除语音包</string>
     <string name="sleep_title">睡眠定时</string>
     <string name="sleep_remaining">定时剩余 %1$s</string>
     <string name="sleep_minutes">%1$d 分钟后暂停</string>
@@ -371,7 +379,7 @@
     <string name="queue_character_partial">共 %1$d 篇 · 已知 %2$s · %3$d 篇字数待获取</string>
     <string name="matcha_skipped_sentence">Matcha 跳过第 %1$d 段第 %2$d 句（未生成音频）</string>
     <string name="matcha_skipped_generation">Matcha 跳过第 %1$d 段第 %2$d 句（离线合成出错）</string>
-    <string name="matcha_engine_failed">Matcha 离线引擎初始化或加载失败</string>
+    <string name="matcha_engine_failed">请在「声音选择」下载 Matcha 语音包，或检查语音包是否完整</string>
     <string name="bookmark_unstarted">未开始</string>
     <string name="theme_dark_mode">深色模式</string>
     <string name="theme_system">跟随系统</string>

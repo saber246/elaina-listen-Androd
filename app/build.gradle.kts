@@ -80,9 +80,6 @@ abstract class PrepareMatcha : DefaultTask() {
     @get:Internal
     abstract val downloadCache: DirectoryProperty
 
-    @get:OutputDirectory
-    abstract val assets: DirectoryProperty
-
     @get:OutputFile
     abstract val runtime: RegularFileProperty
 
@@ -111,8 +108,7 @@ abstract class PrepareMatcha : DefaultTask() {
                     temporary.delete()
                 }
             }
-            val target = if (name.endsWith(".aar")) runtime.get().asFile
-                else assets.file("matcha/$name").get().asFile
+            val target = runtime.get().asFile
             target.parentFile.mkdirs()
             Files.copy(cached.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
@@ -133,27 +129,12 @@ abstract class PrepareMatcha : DefaultTask() {
 }
 
 val prepareMatcha by tasks.registering(PrepareMatcha::class) {
-    val model = "https://huggingface.co/csukuangfj/matcha-icefall-zh-baker/resolve/" +
-        "6ccce73a41f1f4be966c485c75bcbf9d13df4819"
-    val vocoder = "https://huggingface.co/k2-fsa/sherpa-onnx-models/resolve/05ebbab/vocoder-models"
     val release = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.21"
     pinnedFiles.set(mapOf(
-        "model-steps-3.onnx" to "$model/model-steps-3.onnx|47e82b11454edeeb65adc4e44a24fd54c6715cd4d875cc2a20f75545ecc32d4d",
-        "vocos-22khz-univ.onnx" to "$vocoder/vocos-22khz-univ.onnx|0574a135aa1db2de6e181050db2ec528496cacd4a4701fc5d7faf9f9804c0081",
-        "tokens.txt" to "$model/tokens.txt|56209b2bf609d5ac1d66ede6dae7bf5254bd3f8aa24c4a6823713d5b884d87ba",
-        "lexicon.txt" to "$model/lexicon.txt|38b886d46aefa50da6322a64d72fd595d5f4fae1051adb160d647541b1e0a4a2",
-        "phone.fst" to "$model/phone.fst|1ac2b6fa56b1442320c4de7db08353bab8963a2b57f365eebcdd3a2d3562f8d7",
-        "date.fst" to "$model/date.fst|eb8aa079ae3cb81d8f4404992f39d61a0cb990947512b5b8d1e54d1f6980e718",
-        "number.fst" to "$model/number.fst|743f402181fcfebf76cc2f0546b71fa26476e626fbe4e460fb7b4c3a7a8bd5bd",
         "sherpa-onnx-1.12.21.aar" to "$release/sherpa-onnx-1.12.21.aar|aaf81ccfe4d019e493e0bcf4b579f01115af092aa61800b79a6d09a9fcd10dff",
     ))
     downloadCache.set(rootProject.layout.projectDirectory.dir(".gradle/matcha"))
-    assets.set(layout.buildDirectory.dir("generated/matcha/assets"))
     runtime.set(layout.buildDirectory.file("generated/matcha/runtime/sherpa-onnx-1.12.21.aar"))
-}
-
-androidComponents.onVariants { variant ->
-    variant.sources.assets?.addGeneratedSourceDirectory(prepareMatcha, PrepareMatcha::assets)
 }
 
 dependencies {

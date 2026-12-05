@@ -5,6 +5,7 @@ import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsMatchaModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -27,7 +28,6 @@ internal object AppSpeech : SpeechSynthesizer {
 }
 
 internal object MatchaSpeech {
-    private const val root = "matcha"
     private val lock = Mutex()
     private var engine: OfflineTts? = null
     const val sampleRateHz = 22_050
@@ -58,30 +58,38 @@ internal object MatchaSpeech {
         createEngine(context).also { engine = it }
     } catch (cancelled: CancellationException) {
         throw cancelled
+    } catch (missing: MatchaPackMissingException) {
+        throw missing
     } catch (error: Exception) {
         throw MatchaEngineException(error)
     } catch (error: LinkageError) {
         throw MatchaEngineException(error)
     }
 
-    private fun createEngine(context: Context): OfflineTts = OfflineTts(
+    private fun createEngine(context: Context): OfflineTts {
+        val root = MatchaPack.directory(context)
+        if (!MatchaPack.isInstalled(root)) throw MatchaPackMissingException()
+        return OfflineTts(
         assetManager = context.applicationContext.assets,
         config = OfflineTtsConfig(
             model = OfflineTtsModelConfig(
                 matcha = OfflineTtsMatchaModelConfig(
-                    acousticModel = "$root/model-steps-3.onnx",
-                    vocoder = "$root/vocos-22khz-univ.onnx",
-                    lexicon = "$root/lexicon.txt",
-                    tokens = "$root/tokens.txt",
+                    acousticModel = File(root, "model-steps-3.onnx").absolutePath,
+                    vocoder = File(root, "vocos-22khz-univ.onnx").absolutePath,
+                    lexicon = File(root, "lexicon.txt").absolutePath,
+                    tokens = File(root, "tokens.txt").absolutePath,
                 ),
                 numThreads = 2,
                 provider = "cpu",
             ),
-            ruleFsts = listOf("phone.fst", "date.fst", "number.fst").joinToString(",") { "$root/$it" },
+            ruleFsts = listOf("phone.fst", "date.fst", "number.fst").joinToString(",") { File(root, it).absolutePath },
             maxNumSentences = 1,
         ),
-    )
+        )
+    }
 }
+
+internal class MatchaPackMissingException : Exception()
 
 internal enum class MatchaSentenceFailure { EmptyAudio, Generation }
 internal class MatchaSentenceException(val reason: MatchaSentenceFailure, cause: Throwable? = null) : Exception(cause)

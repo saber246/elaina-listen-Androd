@@ -18,19 +18,27 @@ import com.elainalisten.tts.AppSpeech
 import com.elainalisten.tts.SpeechText
 import com.elainalisten.tts.Voice
 import com.elainalisten.tts.VoicePreferences
+import com.elainalisten.tts.MatchaPack
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Before
+import org.junit.Assume.assumeTrue
 import kotlin.math.abs
 
 class MatchaNativeTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    @Before fun requireInstalledPack() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue(MatchaPack.isInstalled(MatchaPack.directory(context)))
+    }
+
     @Test
-    fun bundledMatchaGeneratesRealMandarinPcm() = runBlocking {
+    fun installedMatchaGeneratesRealMandarinPcm() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val text = "你好。她翻开一本书，窗外的微风吹过树梢，雨声沿着瓦片慢慢落下。".repeat(4)
         val segments = SpeechText.split(text, 80)

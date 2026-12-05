@@ -532,7 +532,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                         output.seek(startByte)
                         for (partIndex in startPart until reading.parts.size) {
                             val requestedPart = partIndex - reading.first
-                            if (synthesizer === AppSpeech && (!reading.voice.isOffline || reading.article.pixivFull)) {
+                            if (synthesizer === AppSpeech) {
                                 while (!withContext(Dispatchers.Main.immediate) { canPrefetch(reading, requestedPart) }) {
                                     delay(250)
                                 }
@@ -590,6 +590,11 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: com.elainalisten.tts.MatchaPackMissingException) {
+                if (active === reading) {
+                    mutableState.update { it.copy(matchaEngineFailed = true) }
+                    failSynthesis()
+                }
             } catch (error: AzureSpeechException) {
                 if (active === reading) failSynthesis(error, reading.azureRecovery.consecutiveFailures >= 3)
             } catch (error: MatchaEngineException) {
