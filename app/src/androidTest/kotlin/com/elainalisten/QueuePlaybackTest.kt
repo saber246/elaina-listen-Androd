@@ -7,14 +7,18 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.geometry.Offset
 import androidx.test.platform.app.InstrumentationRegistry
 import com.elainalisten.article.Chapter
 import com.elainalisten.article.PixivNovel
 import com.elainalisten.article.ReadableArticle
 import com.elainalisten.data.Bookmark
 import com.elainalisten.data.BookmarkDatabase
+import com.elainalisten.data.WorkProgress
 import com.elainalisten.tts.Voice
 import com.elainalisten.tts.VoicePreferences
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -116,13 +120,15 @@ class QueuePlaybackTest {
         val reading = activity.reading
         val preferences = VoicePreferences(activity)
         val previousVoice = preferences.defaultVoice
-        val first = article("听单测试甲", "第一篇开始了。")
-        val second = article("听单测试乙", "这篇排在中间。")
-        val third = article("听单测试丙", "最后一篇内容比较长。".repeat(10))
+        val options = InstrumentationRegistry.getArguments()
+        val phase = options.getString("queuePhase")
+        val fixture = options.getString("queueFixture") ?: UUID.randomUUID().toString().take(8)
+        val first = article("听单测试甲 $fixture", "第一篇开始了。")
+        val second = article("听单测试乙 $fixture", "这篇排在中间。")
+        val third = article("听单测试丙 $fixture", "最后一篇内容比较长。".repeat(10))
         val firstId = Bookmark.idFor(first)
         val secondId = Bookmark.idFor(second)
         val thirdId = Bookmark.idFor(third)
-        val phase = InstrumentationRegistry.getArguments().getString("queuePhase")
         val inspect = BookmarkDatabase.open(activity)
         val dao = inspect.queue()
 
@@ -134,10 +140,19 @@ class QueuePlaybackTest {
                     assertEquals(1, reading.addToQueue(third))
                     assertEquals(1, reading.addToQueue(second))
                     assertEquals(0, reading.addToQueue(first))
+                    inspect.progress().put(WorkProgress(secondId, 0, 0, 0, 99_000, 99_000,
+                        Voice.AzureXiaoxiao.id, 1f, 80, completed = true, heardAt = 1))
                 }
                 compose.onNodeWithTag("home-queue").performClick()
                 compose.onNodeWithTag("queue-$thirdId").assertIsDisplayed()
-                compose.runOnIdle { reading.moveQueueEntry(secondId, -1) }
+                val dragged = compose.onNodeWithTag("queue-$secondId")
+                dragged.performTouchInput { down(center) }
+                compose.mainClock.advanceTimeBy(750)
+                dragged.performTouchInput {
+                    moveBy(Offset(0f, -height * .4f))
+                    moveBy(Offset(0f, -height * .65f))
+                    up()
+                }
                 compose.waitUntil(timeoutMillis = 10_000) {
                     reading.queue.value.map { it.id }.filter { it in listOf(firstId, secondId, thirdId) } ==
                         listOf(firstId, secondId, thirdId)

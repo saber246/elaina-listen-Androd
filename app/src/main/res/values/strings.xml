@@ -78,6 +78,15 @@
     <string name="favorites_add">添加至喜欢</string>
     <string name="favorites_remove">取消喜欢</string>
     <string name="favorites_empty">在收藏作品的菜单中点「添加至喜欢」，即可在这里查看。</string>
+    <string name="favorites_unlistened">未收听</string>
+    <string name="favorites_listened">已听完</string>
+    <string name="library_unfinished">未听完</string>
+    <string name="library_series_latest">收听到第 %1$d 章</string>
+    <string name="library_remove_series">删除系列</string>
+    <string name="library_remove_series_message">移除「%1$s」的系列收藏？收听进度、听单和喜欢会保留。</string>
+    <string name="favorites_under_minute">听到不足 1 分钟</string>
+    <string name="favorites_listened_minutes">听到 %1$d 分钟</string>
+    <string name="favorites_chapter_progress">第 %1$d 章 · %2$s</string>
     <string name="recommend_empty_library">收藏作品后，就能按兴趣找书。</string>
     <string name="recommend_search">根据我的收藏找书</string>
     <string name="recommend_cancel">取消搜索</string>

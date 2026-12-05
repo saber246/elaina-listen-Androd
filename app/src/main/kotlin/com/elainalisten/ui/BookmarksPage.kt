@@ -43,7 +43,7 @@ import com.elainalisten.data.BookmarkFolder
 import com.elainalisten.data.PixivCatalog
 import com.elainalisten.article.PixivNovel
 import com.elainalisten.article.PixivEntry
-import com.elainalisten.browser.WebAddress
+import com.elainalisten.data.WorkProgress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.elainalisten.playback.ReadingViewModel
@@ -55,8 +55,8 @@ internal fun BookmarksPage(
     reading: ReadingViewModel,
     catalogs: Map<String, PixivCatalog>,
     queuedWorks: Set<String>,
+    likedWorks: Set<String>,
     onOpenPlayer: () -> Unit,
-    onOpenOriginal: (Bookmark) -> Unit,
     onShowFailures: (String) -> Unit,
     onAddQueue: (Bookmark) -> Unit,
     onEditTags: (Bookmark) -> Unit,
@@ -65,13 +65,15 @@ internal fun BookmarksPage(
     val allBookmarks by reading.bookmarks.collectAsStateWithLifecycle()
     val bookmarks = allBookmarks.filterNot(Bookmark::isWebsite)
     val folders by reading.folders.collectAsStateWithLifecycle()
+    val workProgress by reading.workProgress.collectAsStateWithLifecycle()
     LaunchedEffect(reading) { reading.backfillLibraryCovers() }
     var expanded by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
     var page by rememberSaveable(filter) { mutableIntStateOf(0) }
     val list = rememberLazyListState()
     var removing by remember { mutableStateOf<Bookmark?>(null) }
-    var moving by remember { mutableStateOf<Bookmark?>(null) }
+    var moving by remember { mutableStateOf<List<String>?>(null) }
+    var removingSeries by remember { mutableStateOf<Pair<PixivCatalog, List<String>>?>(null) }
     var renaming by remember { mutableStateOf<Bookmark?>(null) }
     var folderToDelete by remember { mutableStateOf<BookmarkFolder?>(null) }
     var editor by remember { mutableStateOf<FolderEditor?>(null) }
@@ -92,6 +94,7 @@ internal fun BookmarksPage(
         }.toMap()
     }
     val groups = inFolder.groupBy { episodes[PixivNovel.novelId(it.url)]?.first?.id }
+    val allGroups = bookmarks.groupBy { episodes[PixivNovel.novelId(it.url)]?.first?.id }
     val entries = buildList {
         val seenSeries = mutableSetOf<String>()
         // Bookmarks arrive newest first, so each series takes its newest bookmark's place.
@@ -116,12 +119,14 @@ internal fun BookmarksPage(
     }
 
     val card: @Composable (Bookmark, Int?) -> Unit = { bookmark, number ->
-        BookmarkCard(bookmark, number, Bookmark.workKey(bookmark.id, bookmark.url) in queuedWorks,
-            onOpenOriginal = { onOpenOriginal(bookmark) }, onResume = { resume(bookmark) },
-            onMove = { moving = bookmark }, onRename = { renaming = bookmark },
+        val key = Bookmark.workKey(bookmark.id, bookmark.url)
+        val liked = key in likedWorks
+        BookmarkCard(bookmark, number, key in queuedWorks, liked, workProgress[key],
+            onResume = { resume(bookmark) },
+            onMove = { moving = listOf(bookmark.id) }, onRename = { renaming = bookmark },
             onQueue = { onAddQueue(bookmark) }, onRemove = { removing = bookmark },
-            onRefreshCover = { bookmark.url?.let(reading::refreshLibraryCover) }, onEditTags = { onEditTags(bookmark) },
-            onToggleLike = { onSetLiked(bookmark, bookmark.likedAt == null) })
+            onEditTags = { onEditTags(bookmark) },
+            onToggleLike = { onSetLiked(bookmark, !liked) })
     }
 
     LazyColumn(
@@ -171,12 +176,10 @@ internal fun BookmarksPage(
             }
             val all = groups[catalog.id].orEmpty().distinctBy { PixivNovel.novelId(it.url) }
                 .sortedBy { episodes[PixivNovel.novelId(it.url)]?.second }
-            val latest = all.filter { it.completed || it.positionMs > 0 || it.chapter > 0 || it.paragraph > 0 }
-                .maxByOrNull(Bookmark::updatedAt)
-            val heard = episodes[PixivNovel.novelId(latest?.url)]?.second
-            val toResume = latest?.takeUnless(Bookmark::completed)
-                ?: all.firstOrNull { !it.completed && (episodes[PixivNovel.novelId(it.url)]?.second ?: 0) > (heard ?: 0) }
-                ?: all.firstOrNull { !it.completed } ?: all.firstOrNull()
+            val seriesIds = allGroups[catalog.id].orEmpty().map(Bookmark::id)
+            val chapterProgress = catalog.entries.filter(PixivEntry::available)
+                .map { it.number to workProgress["pixiv:${it.id}"] }
+            val heard = chapterProgress.filter { it.second != null }.maxByOrNull { it.second!!.heardAt }?.first
             val cover = all.firstOrNull { it.coverUrl != null } ?: all.firstOrNull()
             val open = catalog.id in expanded
             val toggle = { expanded = ArrayList(if (open) expanded - catalog.id else expanded + catalog.id) }
@@ -190,14 +193,15 @@ internal fun BookmarksPage(
                 LibraryCard(catalog.title, total, cover?.coverUrl, cover?.coverAttemptedAt,
                     onClick = { if (all.isNotEmpty()) toggle() else onShowFailures(catalog.id) },
                     modifier = Modifier.testTag("bookmark-series-${catalog.id}"),
-                    seriesDetails = stringResource(seriesDetails, catalog.entries.size), savedSource = cover?.url) {
+                    seriesDetails = stringResource(seriesDetails, catalog.entries.size), savedSource = cover?.url,
+                    status = stringResource(when {
+                        heard == null -> R.string.favorites_unlistened
+                        chapterProgress.all { it.second?.completed == true } -> R.string.favorites_listened
+                        else -> R.string.library_unfinished
+                    }) + (heard?.let { " · " + stringResource(R.string.library_series_latest, it) } ?: "")) {
                     LibraryCardMenu("bookmark-series-actions-${catalog.id}",
-                        LibraryMenuAction(R.string.bookmarks_resume, enabled = toResume != null) { toResume?.let(::resume) },
-                        LibraryMenuAction(if (open) R.string.series_collapse else R.string.series_expand,
-                            enabled = all.isNotEmpty(), onClick = toggle),
-                        LibraryMenuAction(R.string.cover_refresh, enabled = cover?.url != null) {
-                            cover?.url?.let(reading::refreshLibraryCover)
-                        },
+                        LibraryMenuAction(R.string.folder_move, enabled = seriesIds.isNotEmpty()) { moving = seriesIds },
+                        LibraryMenuAction(R.string.library_remove_series) { removingSeries = catalog to seriesIds },
                         *failureAction)
                 }
             }
@@ -226,6 +230,13 @@ internal fun BookmarksPage(
             removing = null
         }
     }
+    removingSeries?.let { (catalog, ids) ->
+        ConfirmRemoval(R.string.library_remove_series, stringResource(R.string.library_remove_series_message, catalog.title),
+            onDismiss = { removingSeries = null }) {
+            reading.removeSavedSeries(catalog.id, ids)
+            removingSeries = null
+        }
+    }
     folderToDelete?.let { folder ->
         ConfirmRemoval(R.string.folder_delete, stringResource(R.string.folder_delete_message, folder.name),
             onDismiss = { folderToDelete = null }) {
@@ -237,7 +248,7 @@ internal fun BookmarksPage(
     editor?.let { value ->
         EditFolderDialog(value.folder, reading, onDismiss = { editor = null })
     }
-    moving?.let { bookmark ->
+    moving?.let { ids ->
         AlertDialog(
             onDismissRequest = { moving = null },
             title = { Text(stringResource(R.string.folder_move_title)) },
@@ -245,13 +256,13 @@ internal fun BookmarksPage(
                 LazyColumn(Modifier.heightIn(max = 300.dp)) {
                     item {
                         TextButton(onClick = {
-                            reading.moveBookmark(bookmark.id, null)
+                            reading.moveBookmarks(ids, null)
                             moving = null
                         }) { Text(stringResource(R.string.folders_unfiled)) }
                     }
                     items(folders, key = BookmarkFolder::id) { folder ->
                         TextButton(onClick = {
-                            reading.moveBookmark(bookmark.id, folder.id)
+                            reading.moveBookmarks(ids, folder.id)
                             moving = null
                         }) { Text(folder.name) }
                     }
@@ -286,8 +297,8 @@ private fun BookmarkPagination(page: Int, lastPage: Int, onPage: (Int) -> Unit) 
 
 @Composable
 private fun BookmarkCard(
-    bookmark: Bookmark, number: Int?, queued: Boolean, onOpenOriginal: () -> Unit, onResume: () -> Unit,
-    onMove: () -> Unit, onRename: () -> Unit, onQueue: () -> Unit, onRemove: () -> Unit, onRefreshCover: () -> Unit,
+    bookmark: Bookmark, number: Int?, queued: Boolean, liked: Boolean, progress: WorkProgress?, onResume: () -> Unit,
+    onMove: () -> Unit, onRename: () -> Unit, onQueue: () -> Unit, onRemove: () -> Unit,
     onEditTags: () -> Unit, onToggleLike: () -> Unit,
 ) {
     val title = bookmark.displayName ?: if (number == null) bookmark.title
@@ -296,22 +307,18 @@ private fun BookmarkCard(
     val card = Modifier.testTag("bookmark-card-${bookmark.id}")
     val menu: @Composable () -> Unit = {
         LibraryCardMenu("bookmark-actions-${bookmark.id}",
-            LibraryMenuAction(R.string.bookmarks_resume, onClick = onResume),
-            LibraryMenuAction(R.string.read_original, onClick = onOpenOriginal),
-            LibraryMenuAction(R.string.cover_refresh, enabled = bookmark.url?.let(WebAddress::isAllowed) == true,
-                onClick = onRefreshCover),
-            LibraryMenuAction(R.string.folder_move, onClick = onMove),
+            *if (number == null) arrayOf(LibraryMenuAction(R.string.folder_move, onClick = onMove)) else emptyArray(),
             LibraryMenuAction(if (queued) R.string.queue_remove else R.string.queue_add, onClick = onQueue),
             LibraryMenuAction(R.string.bookmark_rename, onClick = onRename),
             LibraryMenuAction(R.string.work_tag_edit, onClick = onEditTags),
-            LibraryMenuAction(if (bookmark.likedAt == null) R.string.favorites_add else R.string.favorites_remove,
+            LibraryMenuAction(if (liked) R.string.favorites_remove else R.string.favorites_add,
                 onClick = onToggleLike),
             LibraryMenuAction(R.string.bookmarks_remove, onClick = onRemove),
         )
     }
     if (number == null) {
         LibraryCard(title, count, bookmark.coverUrl, bookmark.coverAttemptedAt, onClick = onResume,
-            modifier = card, savedSource = bookmark.url, menu = menu)
+            modifier = card, savedSource = bookmark.url, status = listeningStatus(progress), menu = menu)
     } else {
         OutlinedCard(onClick = onResume, modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp).then(card)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -319,6 +326,7 @@ private fun BookmarkCard(
                     Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(characterCountLabel(count), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(listeningStatus(progress), style = MaterialTheme.typography.bodySmall)
                 }
                 menu()
             }

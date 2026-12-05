@@ -101,7 +101,7 @@ class WebsiteLibraryTest {
             compose.onNodeWithTag("tab-home").performClick()
             compose.onNodeWithTag("home-bookmarks").performClick()
             website.assertDoesNotExist()
-            compose.onNodeWithTag("bookmark-actions-$articleId").performClick()
+            compose.onNodeWithTag("bookmark-card-$articleId").performClick()
             compose.onNodeWithText(text(R.string.read_original)).performClick()
             compose.onNodeWithText("窗外的雨落在屋檐上。").assertIsDisplayed()
         } finally {

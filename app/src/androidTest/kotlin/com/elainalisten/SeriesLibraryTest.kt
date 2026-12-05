@@ -1,5 +1,7 @@
 package com.elainalisten
 
+import androidx.compose.ui.test.onAllNodesWithTag
+
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -242,15 +244,15 @@ class SeriesLibraryTest {
             list.performScrollToNode(hasTestTag(seriesTag))
             header.performClick()
             compose.onNodeWithText("1 · 开场").assertDoesNotExist()
-            compose.onNodeWithTag("bookmark-series-actions-$series").performClick()
-            compose.onNodeWithText(text(R.string.bookmarks_resume)).performClick()
+            header.performClick()
+            list.performScrollToNode(hasTestTag(firstCardTag))
+            compose.onNodeWithTag(firstCardTag).performClick()
             compose.waitUntil(timeoutMillis = 15_000) { PixivNovel.novelId(reader.state.value.article?.sourceUrl) == firstId }
             compose.runOnIdle { reader.pause() }
             compose.onNodeWithTag("tab-home").performClick()
             compose.onNodeWithTag("home-bookmarks").performClick()
-            list.performScrollToNode(hasTestTag("bookmark-series-actions-$series"))
-            compose.onNodeWithTag("bookmark-series-actions-$series").performClick()
-            compose.onNodeWithText(text(R.string.series_expand)).performClick()
+            list.performScrollToNode(hasTestTag(seriesTag))
+            if (compose.onAllNodesWithTag(firstCardTag).fetchSemanticsNodes().isEmpty()) header.performClick()
             list.performScrollToNode(hasText("1 · 开场"))
             list.performScrollToNode(hasText("10 · 尾声"))
             list.performScrollToNode(hasText("2 · 中场"))
@@ -262,7 +264,7 @@ class SeriesLibraryTest {
             val renamed = compose.onNodeWithText("改名后仍在第二话")
             renamed.assertIsDisplayed()
             assertEquals("改名后仍在第二话", appCall { database.bookmarks().find(secondKey)?.displayName })
-            compose.onNodeWithTag("bookmark-actions-$secondKey").performClick()
+            compose.onNodeWithTag("bookmark-card-$secondKey").performClick()
             compose.onNodeWithText(text(R.string.read_original)).performClick()
             compose.onNodeWithTag("article-actions").assertIsDisplayed()
             compose.onNodeWithText(text(R.string.queue_item_added)).assertIsEnabled()

@@ -16,6 +16,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
 import androidx.room.Upsert
+import androidx.room.migration.AutoMigrationSpec
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.elainalisten.article.Chapter
 import com.elainalisten.article.Pagination
 import com.elainalisten.article.PixivNovel
@@ -52,6 +54,9 @@ internal data class Bookmark(
     val coverAttemptedAt: Long? = null,
     val likedAt: Long? = null,
 ) {
+    fun hasListeningProgress(): Boolean =
+        positionMs > 0 || offsetMs > 0 || chapter > 0 || paragraph > 0 || part > 0
+
     fun readArticle(): ReadableArticle = decodeArticle(title, url, article)
 
     fun hasFullPixiv(): Boolean = runCatching { JSONObject(article).optBoolean("pixivFull") }.getOrDefault(false)
@@ -126,6 +131,19 @@ internal data class Bookmark(
 @Entity(tableName = "bookmark_folders", indices = [Index(value = ["name"], unique = true)])
 internal data class BookmarkFolder(@PrimaryKey val id: String, val name: String)
 
+@Entity(tableName = "favorite_works")
+internal data class FavoriteWork(
+    @PrimaryKey val workKey: String,
+    @Embedded val bookmark: Bookmark,
+) {
+    fun withBookmarkDetails(current: Bookmark): Bookmark = bookmark.copy(
+        title = current.title,
+        displayName = current.displayName, characterCount = current.characterCount,
+        coverUrl = current.coverUrl, coverAttemptedAt = current.coverAttemptedAt,
+        completed = bookmark.completed || current.completed,
+    )
+}
+
 @Entity(tableName = "reading_resume")
 internal data class ReadingResume(
     @PrimaryKey val slot: Int = 0,
@@ -157,18 +175,23 @@ internal interface BookmarkDao {
     suspend fun backfillCharacterCount(id: String, count: Int)
 
     @Query("""SELECT url FROM bookmarks WHERE isWebsite = 0 AND url LIKE 'https://%'
+        UNION SELECT url FROM favorite_works WHERE url LIKE 'https://%'
         UNION SELECT COALESCE(sourceUrl, snapshotUrl) FROM listening_queue
         WHERE COALESCE(sourceUrl, snapshotUrl) LIKE 'https://%'""")
     suspend fun savedCoverSources(): List<String>
 
     @Query("""SELECT coverUrl, coverAttemptedAt FROM (
         SELECT coverUrl, coverAttemptedAt FROM bookmarks WHERE url = :url AND isWebsite = 0
+        UNION ALL SELECT coverUrl, coverAttemptedAt FROM favorite_works WHERE url = :url
         UNION ALL SELECT coverUrl, coverAttemptedAt FROM listening_queue WHERE COALESCE(sourceUrl, snapshotUrl) = :url
         ) WHERE coverAttemptedAt IS NOT NULL ORDER BY coverUrl IS NULL, coverAttemptedAt DESC LIMIT 1""")
     suspend fun findCover(url: String): LibraryCover?
 
     @Query("UPDATE bookmarks SET coverUrl = :cover, coverAttemptedAt = :attemptedAt WHERE url = :url AND isWebsite = 0")
     suspend fun updateCover(url: String, cover: String?, attemptedAt: Long)
+
+    @Query("UPDATE favorite_works SET coverUrl = :cover, coverAttemptedAt = :attemptedAt WHERE url = :url")
+    suspend fun updateFavoriteCover(url: String, cover: String?, attemptedAt: Long)
 
     @Query("SELECT id, url FROM bookmarks WHERE isWebsite = 0 AND url LIKE '%pixiv.net/%'")
     suspend fun pixivKeys(): List<BookmarkKey>
@@ -182,8 +205,29 @@ internal interface BookmarkDao {
     @Update
     suspend fun checkpoint(bookmark: Bookmark)
 
-    @Query("UPDATE bookmarks SET likedAt = :likedAt WHERE id = :id AND isWebsite = 0")
-    suspend fun setLiked(id: String, likedAt: Long?)
+    @Query("SELECT * FROM favorite_works ORDER BY likedAt DESC, workKey")
+    fun observeFavorites(): Flow<List<FavoriteWork>>
+
+    @Query("SELECT * FROM favorite_works")
+    suspend fun favorites(): List<FavoriteWork>
+
+    @Query("SELECT * FROM favorite_works WHERE workKey = :key")
+    suspend fun findFavorite(key: String): FavoriteWork?
+
+    @Upsert
+    suspend fun saveFavorite(favorite: FavoriteWork)
+
+    @Query("DELETE FROM favorite_works WHERE workKey = :key")
+    suspend fun unlike(key: String)
+
+    @Query("""UPDATE favorite_works SET article = :article, characterCount = COALESCE(:characterCount, characterCount),
+        chapter = :chapter, paragraph = :paragraph, part = :part,
+        offsetMs = :offsetMs, positionMs = :positionMs, voiceId = :voiceId, speed = :speed,
+        segmentLength = :segmentLength, updatedAt = :updatedAt, completed = completed OR :completed
+        WHERE workKey = :key AND (:fullPixiv OR workKey NOT LIKE 'pixiv:%' OR instr(article, '"pixivFull":true') = 0)""")
+    suspend fun checkpointFavorite(key: String, chapter: Int, paragraph: Int, part: Int, offsetMs: Long,
+        positionMs: Long, voiceId: String, speed: Float, segmentLength: Int, updatedAt: Long, completed: Boolean,
+        article: String, characterCount: Int?, fullPixiv: Boolean)
 
     @Query("SELECT folderId FROM bookmarks WHERE id = :id")
     suspend fun folderOf(id: String): String?
@@ -226,6 +270,18 @@ internal interface BookmarkDao {
 
     @Query("DELETE FROM bookmarks WHERE id = :id")
     suspend fun delete(id: String): Int
+
+    @Transaction
+    suspend fun removeBookmark(id: String): Int {
+        val bookmark = find(id) ?: return 0
+        if (!bookmark.isWebsite) {
+            val key = Bookmark.workKey(bookmark.id, bookmark.url)
+            findFavorite(key)?.let { favorite ->
+                saveFavorite(favorite.copy(bookmark = favorite.withBookmarkDetails(bookmark)))
+            }
+        }
+        return delete(id)
+    }
 }
 
 internal data class BookmarkKey(val id: String, val url: String?)
@@ -233,22 +289,43 @@ internal data class BookmarkKey(val id: String, val url: String?)
 private const val coverSchemaVersion = 8
 private const val recommendationSchemaVersion = coverSchemaVersion + 1
 private const val likesSchemaVersion = recommendationSchemaVersion + 1
+private const val favoritesSchemaVersion = likesSchemaVersion + 1
+
+internal class PreserveLikedWorks : AutoMigrationSpec {
+    override fun onPostMigrate(db: SupportSQLiteDatabase) {
+        migrateWorkProgress(db)
+        val columns = """id, title, url, article, chapter, paragraph, part, offsetMs, positionMs, voiceId,
+            speed, updatedAt, segmentLength, isWebsite, folderId, websitePinned, websiteIcon, displayName,
+            completed, characterCount, coverUrl, coverAttemptedAt, likedAt"""
+        db.query("SELECT id, url FROM bookmarks WHERE isWebsite = 0 AND likedAt IS NOT NULL ORDER BY likedAt DESC, id").use { rows ->
+            while (rows.moveToNext()) {
+                val id = rows.getString(0)
+                val key = Bookmark.workKey(id, rows.getString(1))
+                db.execSQL("""INSERT OR IGNORE INTO favorite_works (workKey, $columns)
+                    SELECT ?, $columns FROM bookmarks WHERE id = ?""", arrayOf(key, id))
+            }
+        }
+    }
+}
 
 @Database(entities = [Bookmark::class, BookmarkFolder::class, ReadingResume::class, QueueEntry::class, QueueCursor::class,
-    StoredPixivCatalog::class, WorkTags::class, InterestTag::class, Recommendation::class],
-    version = likesSchemaVersion,
+    StoredPixivCatalog::class, WorkTags::class, InterestTag::class, Recommendation::class, FavoriteWork::class,
+    WorkProgress::class],
+    version = favoritesSchemaVersion,
     exportSchema = true, autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8),
         AutoMigration(from = coverSchemaVersion, to = recommendationSchemaVersion),
         AutoMigration(from = recommendationSchemaVersion, to = likesSchemaVersion),
+        AutoMigration(from = likesSchemaVersion, to = favoritesSchemaVersion, spec = PreserveLikedWorks::class),
     ])
 internal abstract class BookmarkDatabase : RoomDatabase() {
     abstract fun bookmarks(): BookmarkDao
     abstract fun queue(): ListeningQueueDao
     abstract fun pixivCatalogs(): PixivCatalogDao
     abstract fun recommendations(): RecommendationDao
+    abstract fun progress(): WorkProgressDao
 
     companion object {
         fun open(context: Context): BookmarkDatabase =
