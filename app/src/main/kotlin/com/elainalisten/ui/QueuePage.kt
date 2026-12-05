@@ -11,6 +11,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +34,7 @@ internal fun QueuePage(
     reading: ReadingViewModel, catalogs: Map<String, PixivCatalog>, onPlayer: () -> Unit, onFailure: () -> Unit,
 ) {
     val entries by reading.queue.collectAsStateWithLifecycle()
+    LaunchedEffect(entries.map { it.id }.toSet()) { reading.backfillLibraryCovers() }
     val seriesSizes = remember(catalogs) {
         buildMap {
             for (catalog in catalogs.values) {
@@ -86,7 +88,7 @@ internal fun QueuePage(
                     ?.let { stringResource(R.string.series_episode_count, it) }
                 LibraryCard(entry.title, entry.characterCount?.toLong(), entry.coverUrl, entry.coverAttemptedAt,
                     onClick = { play(entry.id) }, modifier = Modifier.testTag("queue-${entry.id}"), enabled = !opening,
-                    seriesDetails = seriesDetails) {
+                    seriesDetails = seriesDetails, savedSource = entry.sourceUrl) {
                     LibraryCardMenu("queue-actions-${entry.id}",
                         LibraryMenuAction(R.string.bookmarks_resume, enabled = !opening) { play(entry.id) },
                         LibraryMenuAction(R.string.queue_move_up, enabled = index > 0) { reading.moveQueueEntry(entry.id, -1) },

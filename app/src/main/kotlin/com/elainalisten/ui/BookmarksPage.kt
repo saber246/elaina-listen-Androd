@@ -190,7 +190,7 @@ internal fun BookmarksPage(
                 LibraryCard(catalog.title, total, cover?.coverUrl, cover?.coverAttemptedAt,
                     onClick = { if (all.isNotEmpty()) toggle() else onShowFailures(catalog.id) },
                     modifier = Modifier.testTag("bookmark-series-${catalog.id}"),
-                    seriesDetails = stringResource(seriesDetails, catalog.entries.size)) {
+                    seriesDetails = stringResource(seriesDetails, catalog.entries.size), savedSource = cover?.url) {
                     LibraryCardMenu("bookmark-series-actions-${catalog.id}",
                         LibraryMenuAction(R.string.bookmarks_resume, enabled = toResume != null) { toResume?.let(::resume) },
                         LibraryMenuAction(if (open) R.string.series_collapse else R.string.series_expand,
@@ -310,7 +310,8 @@ private fun BookmarkCard(
         )
     }
     if (number == null) {
-        LibraryCard(title, count, bookmark.coverUrl, bookmark.coverAttemptedAt, onClick = onResume, modifier = card, menu = menu)
+        LibraryCard(title, count, bookmark.coverUrl, bookmark.coverAttemptedAt, onClick = onResume,
+            modifier = card, savedSource = bookmark.url, menu = menu)
     } else {
         OutlinedCard(onClick = onResume, modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp).then(card)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

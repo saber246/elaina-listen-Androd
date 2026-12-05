@@ -31,7 +31,7 @@ internal fun FavoritesPage(
         items(favorites, key = Bookmark::id) { bookmark ->
             LibraryCard(bookmark.displayName ?: bookmark.title, bookmark.characterCount?.toLong(),
                 bookmark.coverUrl, bookmark.coverAttemptedAt, onClick = { onResume(bookmark) },
-                modifier = Modifier.testTag("favorite-card-${bookmark.id}")) {
+                modifier = Modifier.testTag("favorite-card-${bookmark.id}"), savedSource = bookmark.url) {
                 LibraryCardMenu("favorite-actions-${bookmark.id}",
                     LibraryMenuAction(R.string.read_original, onClick = { onOpenOriginal(bookmark) }),
                     LibraryMenuAction(R.string.favorites_remove, onClick = { onUnlike(bookmark) }),

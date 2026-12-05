@@ -905,11 +905,10 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
     fun backfillLibraryCovers() {
         if (coverBackfill?.isActive == true) return
         coverBackfill = viewModelScope.launch {
-            while (true) {
-                val sources = bookmarkDao.missingCovers(coverRetryBefore(), limit = 5)
-                if (sources.isEmpty()) break
-                for (source in sources) libraryCover(source)
-                delay(300)
+            for (source in bookmarkDao.savedCoverSources()) {
+                if (coverImages.savedCover(source) != null) continue
+                libraryCover(source, repair = true)
+                delay(100)
             }
         }
     }
@@ -922,13 +921,18 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
 
     private fun coverRetryBefore() = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(7)
 
-    private suspend fun libraryCover(source: String?, refresh: Boolean = false): LibraryCover? {
+    private suspend fun libraryCover(source: String?, refresh: Boolean = false, repair: Boolean = false): LibraryCover? {
         if (source == null) return null
         return coverLookup.withLock {
             val cached = bookmarkDao.findCover(source)?.takeIf {
                 !refresh && (it.coverUrl != null || (it.coverAttemptedAt ?: 0) > coverRetryBefore())
             }
-            val cover = cached ?: resolveCover(source)
+            val existingFile = cached?.coverUrl?.let { coverImages.persist(source, it, cached.coverAttemptedAt) }
+            val cover = if (
+                cached != null && (cached.coverUrl == null || existingFile != null ||
+                    !repair || (cached.coverAttemptedAt ?: 0) > coverRetryBefore())
+            ) cached else resolveCover(source)
+            if (cover !== cached) cover.coverUrl?.let { coverImages.persist(source, it, cover.coverAttemptedAt) }
             val attemptedAt = checkNotNull(cover.coverAttemptedAt)
             bookmarkWrite.withLock {
                 database.withTransaction {

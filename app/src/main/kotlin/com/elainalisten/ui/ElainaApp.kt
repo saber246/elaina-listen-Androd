@@ -588,6 +588,7 @@ internal fun ElainaApp(
                     search = { batch, notice -> novelRecommendations.search(allBookmarks, allQueue, catalogs, tabs.items.map { it.state.url }, batch, notice) })
             }
             composable(Destination.Favorites.route) {
+                LaunchedEffect(reading) { reading.backfillLibraryCovers() }
                 FavoritesPage(allBookmarks,
                     onResume = { if (reading.restoreBookmark(it)) select(Destination.Player) },
                     onOpenOriginal = { savedArticleId = it.id; open(Destination.SavedArticle) },

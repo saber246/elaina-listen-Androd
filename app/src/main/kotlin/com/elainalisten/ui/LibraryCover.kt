@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,9 +38,16 @@ import com.elainalisten.ElainaApplication
 import com.elainalisten.R
 
 @Composable
-internal fun CoverImage(url: String?, attemptedAt: Long?, modifier: Modifier = Modifier) {
+internal fun CoverImage(url: String?, attemptedAt: Long?, modifier: Modifier = Modifier, savedSource: String? = null) {
     val images = (LocalContext.current.applicationContext as ElainaApplication).coverImages
-    val request = remember(images, url, attemptedAt) { images.request(url, attemptedAt).build() }
+    val request = if (savedSource == null) {
+        remember(images, url, attemptedAt) { images.request(url, attemptedAt).build() }
+    } else {
+        val revision by images.savedRevision.collectAsState()
+        remember(images, savedSource, revision) {
+            images.request(null, null).data(images.savedCover(savedSource)).build()
+        }
+    }
     Surface(modifier, shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Box(contentAlignment = Alignment.Center) {
             Icon(painterResource(R.drawable.ic_article), null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -59,6 +67,7 @@ internal fun LibraryCard(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     seriesDetails: String? = null,
+    savedSource: String? = null,
     menu: @Composable () -> Unit,
 ) {
     OutlinedCard(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth()) {
@@ -68,7 +77,7 @@ internal fun LibraryCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CoverImage(coverUrl, coverAttemptedAt, Modifier.size(96.dp, 128.dp).testTag("library-cover"))
+                CoverImage(coverUrl, coverAttemptedAt, Modifier.size(96.dp, 128.dp).testTag("library-cover"), savedSource)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

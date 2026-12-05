@@ -156,12 +156,10 @@ internal interface BookmarkDao {
     @Query("UPDATE bookmarks SET characterCount = :count WHERE id = :id AND characterCount IS NULL")
     suspend fun backfillCharacterCount(id: String, count: Int)
 
-    @Query("""SELECT url FROM (
-        SELECT url, coverUrl, coverAttemptedAt FROM bookmarks WHERE isWebsite = 0
-        UNION ALL SELECT COALESCE(sourceUrl, snapshotUrl), coverUrl, coverAttemptedAt FROM listening_queue
-        ) WHERE url LIKE 'https://%' AND coverUrl IS NULL AND (coverAttemptedAt IS NULL OR coverAttemptedAt <= :retryBefore)
-        GROUP BY url ORDER BY MIN(COALESCE(coverAttemptedAt, 0)), url LIMIT :limit""")
-    suspend fun missingCovers(retryBefore: Long, limit: Int): List<String>
+    @Query("""SELECT url FROM bookmarks WHERE isWebsite = 0 AND url LIKE 'https://%'
+        UNION SELECT COALESCE(sourceUrl, snapshotUrl) FROM listening_queue
+        WHERE COALESCE(sourceUrl, snapshotUrl) LIKE 'https://%'""")
+    suspend fun savedCoverSources(): List<String>
 
     @Query("""SELECT coverUrl, coverAttemptedAt FROM (
         SELECT coverUrl, coverAttemptedAt FROM bookmarks WHERE url = :url AND isWebsite = 0
