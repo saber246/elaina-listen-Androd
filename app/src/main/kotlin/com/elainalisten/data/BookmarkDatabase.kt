@@ -183,21 +183,24 @@ internal interface BookmarkDao {
     @Query("UPDATE bookmarks SET characterCount = :count WHERE id = :id AND characterCount IS NULL")
     suspend fun backfillCharacterCount(id: String, count: Int)
 
-    @Query("""SELECT url FROM (
-        SELECT url, coverUrl, coverAttemptedAt FROM bookmarks WHERE isWebsite = 0
-        UNION ALL SELECT COALESCE(sourceUrl, snapshotUrl), coverUrl, coverAttemptedAt FROM listening_queue
-        ) WHERE url LIKE 'https://%' AND coverUrl IS NULL AND (coverAttemptedAt IS NULL OR coverAttemptedAt <= :retryBefore)
-        GROUP BY url ORDER BY MIN(COALESCE(coverAttemptedAt, 0)), url LIMIT :limit""")
-    suspend fun missingCovers(retryBefore: Long, limit: Int): List<String>
+    @Query("""SELECT url FROM bookmarks WHERE isWebsite = 0 AND url LIKE 'https://%'
+        UNION SELECT url FROM favorite_works WHERE url LIKE 'https://%'
+        UNION SELECT COALESCE(sourceUrl, snapshotUrl) FROM listening_queue
+        WHERE COALESCE(sourceUrl, snapshotUrl) LIKE 'https://%'""")
+    suspend fun savedCoverSources(): List<String>
 
     @Query("""SELECT coverUrl, coverAttemptedAt FROM (
         SELECT coverUrl, coverAttemptedAt FROM bookmarks WHERE url = :url AND isWebsite = 0
+        UNION ALL SELECT coverUrl, coverAttemptedAt FROM favorite_works WHERE url = :url
         UNION ALL SELECT coverUrl, coverAttemptedAt FROM listening_queue WHERE COALESCE(sourceUrl, snapshotUrl) = :url
         ) WHERE coverAttemptedAt IS NOT NULL ORDER BY coverUrl IS NULL, coverAttemptedAt DESC LIMIT 1""")
     suspend fun findCover(url: String): LibraryCover?
 
     @Query("UPDATE bookmarks SET coverUrl = :cover, coverAttemptedAt = :attemptedAt WHERE url = :url AND isWebsite = 0")
     suspend fun updateCover(url: String, cover: String?, attemptedAt: Long)
+
+    @Query("UPDATE favorite_works SET coverUrl = :cover, coverAttemptedAt = :attemptedAt WHERE url = :url")
+    suspend fun updateFavoriteCover(url: String, cover: String?, attemptedAt: Long)
 
     @Query("SELECT id, url FROM bookmarks WHERE isWebsite = 0 AND url LIKE '%pixiv.net/%'")
     suspend fun pixivKeys(): List<BookmarkKey>
@@ -316,10 +319,14 @@ internal class PreserveLikedWorks : AutoMigrationSpec {
     }
 }
 
+internal class SeedSharedProgress : AutoMigrationSpec {
+    override fun onPostMigrate(db: SupportSQLiteDatabase) = migrateWorkProgress(db)
+}
+
 @Database(entities = [Bookmark::class, BookmarkFolder::class, ReadingResume::class, QueueEntry::class, QueueCursor::class,
     StoredPixivCatalog::class, WorkTags::class, InterestTag::class, Recommendation::class, FavoriteWork::class,
-    CreativeProject::class, OutlineProject::class, OutlineChapter::class, SavedTranslation::class],
-    version = 17,
+    CreativeProject::class, OutlineProject::class, OutlineChapter::class, SavedTranslation::class, WorkProgress::class],
+    version = 18,
     exportSchema = true, autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
@@ -333,6 +340,7 @@ internal class PreserveLikedWorks : AutoMigrationSpec {
         AutoMigration(from = 14, to = 15),
         AutoMigration(from = 15, to = 16),
         AutoMigration(from = 16, to = 17),
+        AutoMigration(from = 17, to = 18, spec = SeedSharedProgress::class),
     ])
 internal abstract class BookmarkDatabase : RoomDatabase() {
     abstract fun bookmarks(): BookmarkDao
@@ -342,6 +350,7 @@ internal abstract class BookmarkDatabase : RoomDatabase() {
     abstract fun creative(): CreativeDao
     abstract fun outlines(): OutlineDao
     abstract fun translations(): TranslationDao
+    abstract fun progress(): WorkProgressDao
 
     companion object {
         fun open(context: Context): BookmarkDatabase =

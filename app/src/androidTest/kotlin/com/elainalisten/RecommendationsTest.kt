@@ -110,16 +110,21 @@ class RecommendationsTest {
     }
 
     @Test
-    fun favoritesDisplayElapsedMinutesAndCompletion() {
+    fun favoritesDisplaySharedStatusAndCompletion() {
         val partial = Bookmark("partial", "部分听过", null, "{}", 0, 0, 0, 0, 180_000,
             "matcha", 1f, 0, likedAt = 1)
         val finished = partial.copy(id = "finished", title = "听完的作品", completed = true)
         compose.activityRule.scenario.onActivity { activity ->
             activity.setContent {
-                MaterialTheme { FavoritesPage(listOf(partial, finished), {}, {}, {}) }
+                MaterialTheme {
+                    val progress = listOf(partial, finished).associate {
+                        it.id to com.elainalisten.data.WorkProgress.from(it, 1)
+                    }
+                    FavoritesPage(listOf(partial, finished), progress, {}, {}, {})
+                }
             }
         }
-        compose.onNodeWithText(compose.activity.getString(R.string.favorites_listened_minutes, 3)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.library_unfinished)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.favorites_listened)).assertIsDisplayed()
     }
 

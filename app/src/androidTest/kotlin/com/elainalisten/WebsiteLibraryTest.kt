@@ -6,6 +6,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -102,7 +105,7 @@ class WebsiteLibraryTest {
             compose.onNodeWithTag("tab-home").performClick()
             compose.onNodeWithTag("home-bookmarks").performClick()
             website.assertDoesNotExist()
-            compose.onNodeWithTag("bookmark-actions-$articleId").performClick()
+            compose.onNodeWithTag("bookmark-card-$articleId").performClick()
             compose.onNodeWithText(text(R.string.read_original)).performClick()
             compose.onNodeWithText("窗外的雨落在屋檐上。").assertIsDisplayed()
         } finally {
@@ -117,9 +120,13 @@ class WebsiteLibraryTest {
     fun tabsKeepSeparateAddressesAndEnforceLimit() {
         val app = compose.activity.application as ElainaApplication
         compose.onNodeWithText(text(R.string.home_browse_action)).performScrollTo().performClick()
+        compose.onNode(hasText(text(R.string.nav_browser)) and hasAnyAncestor(hasTestTag("browser-top-bar")),
+            useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("browser-tab-count", useUnmergedTree = true).assertTextEquals(app.tabs.items.size.toString())
         val initial = app.tabs.current
         compose.runOnIdle { initial.addressInput = "https://example.test/first" }
         compose.onNodeWithTag("browser-add-tab").performClick()
+        compose.onNodeWithTag("browser-tab-count", useUnmergedTree = true).assertTextEquals(app.tabs.items.size.toString())
         val other = app.tabs.current
         assertTrue(initial !== other)
         assertTrue(other.addressInput.isEmpty())

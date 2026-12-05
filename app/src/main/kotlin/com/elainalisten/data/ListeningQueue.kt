@@ -174,6 +174,19 @@ internal interface ListeningQueueDao {
         setPosition(other.id, items[index].position)
     }
 
+    @Transaction
+    suspend fun moveTo(id: String, targetId: String) {
+        val items = ordered()
+        val from = items.indexOfFirst { it.id == id }
+        val to = items.indexOfFirst { it.id == targetId }
+        if (from < 0 || to < 0 || from == to) return
+        val reordered = items.toMutableList()
+        reordered.add(to, reordered.removeAt(from))
+        for (index in minOf(from, to)..maxOf(from, to)) {
+            setPosition(reordered[index].id, items[index].position)
+        }
+    }
+
     @Query("DELETE FROM listening_queue WHERE id = :id")
     suspend fun delete(id: String)
 

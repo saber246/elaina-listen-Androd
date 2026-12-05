@@ -77,6 +77,9 @@ class RecommendationMigrationTest {
     fun v16UpgradeKeepsExistingChapters() = verifyUpgrade(16)
 
     @Test
+    fun v17PhoneUpgradeKeepsSavedTranslationsAndSeedsSharedProgress() = verifyUpgrade(17)
+
+    @Test
     fun lateMetadataCannotReviveRemovedTagsAndPruningKeepsFeedback() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, BookmarkDatabase::class.java).build()
@@ -152,6 +155,11 @@ class RecommendationMigrationTest {
                     db.execSQL("""INSERT INTO outline_chapters (projectId,number,plan,body,summary)
                         VALUES ('outline',0,'开场','已完成章节','前情摘要')""")
                 }
+                if (version == 17) {
+                    db.execSQL("""INSERT INTO saved_translations
+                        (workId,chapter,paragraph,original,translation,service,model,savedAt)
+                        VALUES ('one',0,0,'朝','早晨','fixture','fixture',12)""")
+                }
                 if (version >= 9) {
                     db.execSQL("INSERT INTO work_tags (workKey,pixiv,auto,manual) VALUES ('one','科幻','','悬疑')")
                 }
@@ -174,16 +182,22 @@ class RecommendationMigrationTest {
                 assertEquals("resume", resume.id)
                 assertEquals(2, resume.chapter)
                 assertEquals(1046L, resume.positionMs)
+                assertEquals(513L, db.progress().find("one")?.positionMs)
+                assertEquals(1046L, db.progress().find("resume")?.positionMs)
                 if (version >= 14) {
                     val queued = checkNotNull(db.queue().find("queued"))
                     assertEquals(950L, queued.positionMs)
                     assertEquals("matcha", queued.voiceId)
+                    assertEquals(950L, db.progress().find("queued")?.positionMs)
                 }
                 if (version >= 15) assertEquals("原稿", db.creative().projects().first().single().body)
                 if (version >= 16) {
                     val chapter = db.outlines().chapters("outline").first().single()
                     assertEquals("已完成章节", chapter.body)
                     assertEquals("前情摘要", chapter.summary)
+                }
+                if (version == 17) {
+                    assertEquals("早晨", db.translations().forWork("one").first().single().translation)
                 }
                 if (version == 10) {
                     val bookmarks = db.bookmarks()

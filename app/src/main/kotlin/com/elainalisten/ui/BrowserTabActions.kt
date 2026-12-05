@@ -2,10 +2,14 @@ package com.elainalisten.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -14,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -34,11 +39,19 @@ internal fun BrowserTabActions(tabs: BrowserTabs, onLimit: () -> Unit) {
         Icon(painterResource(R.drawable.ic_home), stringResource(R.string.browser_home))
     }
     IconButton(onClick = { if (!tabs.add()) onLimit() },
-        modifier = Modifier.semantics { contentDescription = add }.testTag("browser-add-tab")) { Text("+") }
+        modifier = Modifier.testTag("browser-add-tab")) {
+        Icon(painterResource(R.drawable.ic_add), add, Modifier.size(24.dp))
+    }
     Box {
         IconButton(onClick = { chooser = true },
             modifier = Modifier.semantics { contentDescription = tabsLabel }.testTag("browser-tabs")) {
-            Text(tabs.items.size.toString())
+            Box(
+                Modifier.size(24.dp).border(1.5.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(5.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(tabs.items.size.toString(), Modifier.testTag("browser-tab-count"),
+                    style = MaterialTheme.typography.labelMedium)
+            }
         }
         DropdownMenu(expanded = chooser, onDismissRequest = { chooser = false }) {
             tabs.items.forEachIndexed { i, tab ->

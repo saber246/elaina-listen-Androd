@@ -20,6 +20,7 @@ class NavigationTest {
 
     @Test
     fun homeAndBottomBarReachAllPrimaryPages() {
+        compose.runOnIdle { (compose.activity.application as ElainaApplication).browser.showHome() }
         compose.onNodeWithText(text(R.string.home_browse_action)).assertIsDisplayed()
         compose.onNodeWithTag("tab-home").assertIsSelected()
 
