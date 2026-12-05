@@ -528,7 +528,6 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                     val archiveId = if (reading.voice.isOffline) null else AzureDownloads.key(
                         reading.article, reading.encodedArticle, reading.voice, reading.segmentLength)
                     RandomAccessFile(reading.file, "rw").use { output ->
-                        output.setLength(startByte)
                         output.seek(startByte)
                         for (partIndex in startPart until reading.parts.size) {
                             val requestedPart = partIndex - reading.first

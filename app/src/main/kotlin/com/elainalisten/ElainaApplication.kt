@@ -9,11 +9,16 @@ import com.elainalisten.data.CoverImages
 import com.elainalisten.mcp.McpActions
 import com.elainalisten.mcp.McpBridge
 import com.elainalisten.playback.ReadingViewModel
+import com.elainalisten.playback.ReadingFiles
 import com.elainalisten.tts.AppSpeech
 import com.elainalisten.tts.AzureDownloads
 import com.elainalisten.tts.SpeechSynthesizer
 
 open class ElainaApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Thread { ReadingFiles.clearOldSessions(this) }.start()
+    }
     internal open val speech: SpeechSynthesizer get() = AppSpeech
     private val models = ViewModelStore()
     internal val browserContext by lazy { MutableContextWrapper(this) }

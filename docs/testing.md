@@ -260,3 +260,9 @@ Android 17 模拟器上的两项提取测试通过。测试从真实 WebView 读
 受控来源用例中，Pixiv 返回 403。站外搜索召回 3 个链接，1 个 Pixiv 链接在站外入口剔除。剩余 2 个进入正文探测，目录页淘汰，小说正文测试页通过验证并入榜。测试使用虚构网址和正文样本。
 
 GT7 真机尚未接入。待使用应用内 Pixiv 登录会话，在相同筛选条件下比较裸词和旧版组合词的命中及 HTTP 状态，并核对真实 Bing 站外召回、正文探测通过率及弱网取消。上述用例使用受控数据，线上命中率尚待联调。
+
+## 2026-12-05 · 语音包与缓存
+
+- x86_64 Debug APK 为 30,120,530 字节，旧版同 ABI Debug APK 为 149,184,912 字节；减少 119,064,382 字节。新 APK 的 ZIP 中未见 Matcha 模型资源。语音包固定为七个文件，安装前逐个核验大小及 SHA-256。
+- 语音包阶段 `:app:testDebugUnitTest :app:assembleDebug` 通过。真实下载、重启断网试听和 GT7 覆盖升级尚未验证。
+- 缓存阶段 `:app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest` 通过。Android 17 x86_64 模拟器的 `ReadingStorageTest` 1 项通过，确认清理旧会话 WAV，同时保留当前会话文件、语音包与整篇离线文件。清缓存后的真实 Matcha 听书仍待设备验证。

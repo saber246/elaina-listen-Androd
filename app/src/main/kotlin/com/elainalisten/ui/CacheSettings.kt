@@ -37,23 +37,34 @@ internal fun CacheSettings() {
     val scope = rememberCoroutineScope()
     var limit by remember { mutableIntStateOf(cache.limitMb) }
     var cleanable by remember { mutableLongStateOf(0L) }
+    var storage by remember { mutableStateOf<ReadingFiles.Snapshot?>(null) }
     var released by remember { mutableStateOf<Long?>(null) }
     var busy by remember { mutableStateOf(false) }
     LaunchedEffect(context) {
-        cleanable = withContext(Dispatchers.IO) { ReadingFiles.cleanableBytes(context) }
+        storage = withContext(Dispatchers.IO) { ReadingFiles.snapshot(context) }
+        cleanable = storage?.cleanableBytes ?: 0
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(R.string.cache_title), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.cache_cleanable, cleanable / 1_000_000.0))
+        storage?.let { item ->
+            Text(stringResource(R.string.cache_voice_packs, item.voicePackBytes / 1_000_000.0))
+            Text(stringResource(R.string.cache_offline_downloads, item.offlineDownloadBytes / 1_000_000.0))
+            Text(stringResource(R.string.cache_azure_audio, item.azureCacheBytes / 1_000_000.0))
+            Text(stringResource(R.string.cache_current_session, item.currentSessionBytes / 1_000_000.0))
+            Text(stringResource(R.string.cache_old_sessions, item.oldSessionBytes / 1_000_000.0))
+        }
+        Text(stringResource(R.string.cache_exclusions))
         Button(onClick = {
             busy = true
             scope.launch {
                 try {
                     val (removed, remaining) = withContext(Dispatchers.IO) {
-                        ReadingFiles.clear(context) to ReadingFiles.cleanableBytes(context)
+                        ReadingFiles.clear(context) to ReadingFiles.snapshot(context)
                     }
                     released = removed
-                    cleanable = remaining
+                    storage = remaining
+                    cleanable = remaining.cleanableBytes
                 } finally {
                     busy = false
                 }
@@ -69,10 +80,11 @@ internal fun CacheSettings() {
                     busy = true
                     scope.launch {
                         try {
-                            cleanable = withContext(Dispatchers.IO) {
+                            storage = withContext(Dispatchers.IO) {
                                 cache.setLimitMb(megabytes)
-                                ReadingFiles.cleanableBytes(context)
+                                ReadingFiles.snapshot(context)
                             }
+                            cleanable = storage?.cleanableBytes ?: 0
                             limit = megabytes
                         } finally {
                             busy = false

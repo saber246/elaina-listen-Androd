@@ -4,9 +4,9 @@
 
 ## 语音合成
 
-朗读和试听共用语音路由。Matcha 从 APK 资产加载原项目的中文 ONNX 模型，使用 Sherpa-ONNX CPU 推理，生成 22.05 kHz 单声道 PCM。Azure 路径使用 Microsoft Azure Speech 的晓晓或云希。文本按用户设置的 80～200 字上限分段。旧 Kokoro 音色恢复为晓晓。应用用 Android Keystore 生成 AES-256 密钥，通过 AES-GCM 加密 Speech 凭据，保存到禁用备份的应用私有存储。保存表单在本地工作。云端合成使用指定区域 HTTPS 端点及 SSML，将返回的 24 kHz 单声道 PCM 交给现有音频管线。播放器最多预生成下一段，暂停时停止发起新请求。[Microsoft Speech REST API](https://learn.microsoft.com/zh-cn/azure/ai-services/speech-service/rest-text-to-speech)
+朗读和试听共用语音路由。Matcha 模型、声码器、词典和规则文件按用户点击下载到应用私有持久目录，经固定大小和 SHA-256 校验后启用；APK 仍包含 Sherpa-ONNX CPU 运行库。Matcha 生成 22.05 kHz 单声道 PCM。Azure 路径使用 Microsoft Azure Speech 的晓晓或云希。文本按用户设置的 80～200 字上限分段。旧 Kokoro 音色恢复为晓晓。应用用 Android Keystore 生成 AES-256 密钥，通过 AES-GCM 加密 Speech 凭据，保存到禁用备份的应用私有存储。保存表单在本地工作。云端合成使用指定区域 HTTPS 端点及 SSML，将返回的 24 kHz 单声道 PCM 交给现有音频管线。播放器最多预生成下一段，暂停时停止发起新请求。[Microsoft Speech REST API](https://learn.microsoft.com/zh-cn/azure/ai-services/speech-service/rest-text-to-speech)
 
-播放器保持原先的分段编号。Matcha 按句合成并记录 PCM 起点，Azure 按段合成并按句估时。阅读页用 Media3 的当前媒体项及偏移定位原文字符范围。Azure 缓存在请求和凭据加载前查找，缓存键包含音色、段长和实际合成输入的 SHA-256。默认上限为 200 MB，按最近访问时间淘汰。清理涵盖应用私有的 Azure 音频缓存、写入中断的缓存临时文件和旧进程的会话 WAV。
+播放器保持原先的分段编号。Matcha 按句合成并记录 PCM 起点，Azure 按段合成并按句估时。阅读页用 Media3 的当前媒体项及偏移定位原文字符范围。Azure 缓存在请求和凭据加载前查找，缓存键包含音色、段长和实际合成输入的 SHA-256。默认上限为 200 MB，按最近访问时间淘汰。清理涵盖应用私有的 Azure 音频缓存和旧进程的会话 WAV。当前进程的会话 WAV、已安装语音包与整篇离线下载独立统计并保留。启动时只清理确认属于旧进程的会话 WAV。
 
 Azure 朗读对无可发音字符的段落生成本地静音。可重试的段最多发起五次合成，耗尽后用短静音占位以保留段号和定位。连续三段耗尽时暂停。成功合成会清零连续失败计数，标点占位沿用当前计数。完整的空响应和长度不足的响应分别记录为音频错误和连接中断。
 

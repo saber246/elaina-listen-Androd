@@ -391,6 +391,12 @@
     <string name="cache_cleanable">可清理 %1$.2f MB</string>
     <string name="cache_clear">一键清理</string>
     <string name="cache_released">已释放 %1$.2f MB</string>
+    <string name="cache_voice_packs">已安装语音包：%1$.2f MB（保留）</string>
+    <string name="cache_offline_downloads">整篇离线下载：%1$.2f MB（保留）</string>
+    <string name="cache_azure_audio">Azure 音频缓存：%1$.2f MB（可清理）</string>
+    <string name="cache_current_session">当前播放临时文件：%1$.2f MB（保留）</string>
+    <string name="cache_old_sessions">旧会话文件：%1$.2f MB（可清理）</string>
+    <string name="cache_exclusions">网页和封面缓存未计入。清理不影响收藏、断点、AI 草稿及已保存译文。</string>
     <string name="website_search">搜索网页收藏</string>
     <string name="website_search_empty">没有匹配的网页收藏</string>
     <string name="website_actions">网页收藏操作</string>
