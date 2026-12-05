@@ -1,4 +1,4 @@
-# elaina listen（轻语听书）
+# elaina listen
 
 elaina listen 是一款 Android 中文听书应用。打开小说或文章网页，提取正文后就能从任意段落开始听。应用内置离线 Matcha 中文女声，也支持 Azure 晓晓和云希。
 
