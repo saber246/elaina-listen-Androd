@@ -26,6 +26,13 @@ elaina listen（轻语听书）已发布正式版。维护工作以问题修复�
 - 交付**正式签名包**时，核对 `versionName` 与 `versionCode`，沿用发布证书。执行 release 构建、签名与 16 KiB 对齐检查、安装或覆盖升级、冷启动和核心功能冒烟。默认输出目录为 `app/build/outputs/apk/release/`。只有完成实际构建、签名和安装验证，才报告正式 APK 已交付。
 - **每项任务单独提交**，Git 提交仅包含本任务改动。核对暂存区，避免提交本地 SDK 配置、密钥、签名文件或构建产物。汇报实际执行的验证与未验证项，注明模拟器或真机。远端推送、打标签和发布按用户授权执行。
 
+### 每次 App 改动的调试 APK 交付
+
+- 每次有 Android App 实际改动的任务，不得只交付源码或提交号。按项目的版本与 GitHub 同步要求完成源码交付，并提供实际成功构建的 ARM64 Debug APK。纯文档或只读任务不需要打包。
+- 桌面 `install-debug-to-phone.cmd` 从其旁边的原始 `elaina listen` 项目读取源码，再构建并通过 USB 覆盖安装，不是导入任意现成 APK。交付前将本次提交安全同步到该项目目录，保护已有本地改动；不要只把改动留在临时工作树，也不要为同步而强制覆盖。
+- 在脚本读取的源码目录运行 `gradlew.bat :app:assembleDebug -PelainaAbi=arm64-v8a`，核对 `app/build/outputs/apk/debug/app-debug.apk` 实际存在且为本次构建。报告 APK 路径、`versionName`、`versionCode`、构建结果和真机安装验证状态；无设备或未安装时明确写「未验证」，构建失败不得拿旧 APK 交付。
+- 保持与手机现有调试版兼容的应用包名及签名。未经本次授权不运行会安装到手机的脚本，不卸载旧版、不清除数据、不把 APK 提交到 Git 或发布到 GitHub Releases。
+
 ## 文档入口
 
 用户功能和安装入口记录在 [README.md](README.md)。构建与签名使用 [docs/build.md](docs/build.md)。架构决策、真实测试结果和 MCP 接入分别记录在 [docs/architecture.md](docs/architecture.md)、[docs/testing.md](docs/testing.md) 和 [docs/mcp.md](docs/mcp.md)。早期环境与阶段记录保留在 [docs/development.md](docs/development.md)。
