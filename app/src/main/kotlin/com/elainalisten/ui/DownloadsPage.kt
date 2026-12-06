@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -20,7 +21,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -147,6 +150,8 @@ internal fun DownloadsPage(
     var deleting by remember { mutableStateOf<DownloadItem?>(null) }
     var confirmRetry by remember { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    val list = rememberLazyListState()
     val catalogEpisodes = remember(catalogs) {
         catalogs.values.flatMap { catalog ->
             catalog.entries.map { it.id to PixivSeries(catalog.id, catalog.title, null, it.number) }
@@ -158,6 +163,17 @@ internal fun DownloadsPage(
         }
     }
     val groups = items.groupBy { memberships[it.id]?.id }
+    val entries = remember(items, memberships) {
+        val seenSeries = mutableSetOf<String>()
+        items.filter { download -> memberships[download.id]?.let { seenSeries.add(it.id) } ?: true }
+    }
+    val lastPage = (entries.size - 1).coerceAtLeast(0) / downloadPageSize
+    val pageIndex = page.coerceIn(0, lastPage)
+    val shownEntries = entries.drop(pageIndex * downloadPageSize).take(downloadPageSize)
+    LaunchedEffect(pageIndex) {
+        page = pageIndex
+        list.scrollToItem(0)
+    }
     val downloadCard: @Composable (DownloadItem, PixivSeries?) -> Unit = { item, episode ->
         val primary = { if (item.complete) onPlay(item.id) else onOriginal(item.id) }
         val details: @Composable () -> Unit = {
@@ -178,6 +194,7 @@ internal fun DownloadsPage(
     }
     LazyColumn(
         Modifier.fillMaxSize(),
+        state = list,
         contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -213,14 +230,12 @@ internal fun DownloadsPage(
                 }
             }
         }
-        val shown = mutableSetOf<String>()
-        for (download in items) {
+        for (download in shownEntries) {
             val episode = memberships[download.id]
             if (episode == null) {
                 item(key = download.id) { downloadCard(download, null) }
                 continue
             }
-            if (!shown.add(episode.id)) continue
             val chapters = groups[episode.id].orEmpty()
                 .sortedBy { memberships[it.id]?.number ?: Int.MAX_VALUE }
             val open = episode.id in expanded
@@ -238,6 +253,9 @@ internal fun DownloadsPage(
             if (open) {
                 items(chapters, key = DownloadItem::id) { downloadCard(it, memberships[it.id]) }
             }
+        }
+        if (entries.isNotEmpty()) item {
+            PagePager(pageIndex, lastPage + 1) { page = it }
         }
     }
     if (confirmRetry) {
@@ -261,6 +279,8 @@ internal fun DownloadsPage(
         }
     }
 }
+
+private const val downloadPageSize = 10
 
 @Composable
 private fun DownloadDetails(

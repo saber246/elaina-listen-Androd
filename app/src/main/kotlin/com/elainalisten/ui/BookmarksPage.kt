@@ -1,6 +1,5 @@
 package com.elainalisten.ui
 
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -88,8 +87,11 @@ internal fun BookmarksPage(
     }
     val lastPage = (entries.size - 1).coerceAtLeast(0) / bookmarkPageSize
     val pageIndex = page.coerceIn(0, lastPage)
-    val shownEntries = entries.take((pageIndex + 1) * bookmarkPageSize)
-    LaunchedEffect(pageIndex) { page = pageIndex }
+    val shownEntries = entries.drop(pageIndex * bookmarkPageSize).take(bookmarkPageSize)
+    LaunchedEffect(pageIndex) {
+        page = pageIndex
+        list.scrollToItem(0)
+    }
 
     fun resume(bookmark: Bookmark) {
         if (reading.restoreBookmark(bookmark)) onOpenPlayer()
@@ -116,12 +118,7 @@ internal fun BookmarksPage(
             CharacterArtwork(R.drawable.bookmarks_empty_art, Modifier.size(88.dp))
             Text(stringResource(R.string.bookmarks_empty))
         }
-        for ((index, entry) in shownEntries.withIndex()) {
-            if (index > 0 && index % bookmarkPageSize == 0) {
-                item(key = "pagination-" + index) {
-                    androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
-                }
-            }
+        for (entry in shownEntries) {
             val catalog = when (entry) {
                 is BookmarkListEntry.Single -> {
                     item(key = entry.bookmark.id) { card(entry.bookmark, null) }
@@ -166,15 +163,8 @@ internal fun BookmarksPage(
                 items(all, key = Bookmark::id) { episode -> card(episode, episodes[PixivNovel.novelId(episode.url)]?.second) }
             }
         }
-        if (pageIndex < lastPage) {
-            item(key = "pagination") {
-                androidx.compose.foundation.layout.Spacer(Modifier.testTag("bookmark-pagination").height(8.dp))
-                LaunchedEffect(pageIndex) {
-                    androidx.compose.runtime.snapshotFlow {
-                        !list.canScrollForward && list.layoutInfo.visibleItemsInfo.any { it.key == "pagination" }
-                    }.collect { atEnd -> if (atEnd) page = pageIndex + 1 }
-                }
-            }
+        if (entries.isNotEmpty()) item {
+            PagePager(pageIndex, lastPage + 1) { page = it }
         }
     }
     renaming?.let { bookmark ->

@@ -2,7 +2,6 @@ package com.elainalisten.ui
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,12 +18,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -39,7 +40,6 @@ import com.elainalisten.data.PixivCatalog
 import com.elainalisten.playback.ReadingViewModel
 import com.elainalisten.ui.theme.themeGold
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
 
 @Composable
 internal fun QueuePage(
@@ -54,30 +54,21 @@ internal fun QueuePage(
     val scope = rememberCoroutineScope()
     var opening by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    val lastPage = (entries.size - 1).coerceAtLeast(0) / queuePageSize
+    val pageIndex = page.coerceIn(0, lastPage)
+    val shownEntries = entries.drop(pageIndex * queuePageSize).take(queuePageSize)
     var dragged by remember { mutableStateOf<String?>(null) }
     var target by remember { mutableStateOf<String?>(null) }
-    var pointerY by remember { mutableFloatStateOf(0f) }
-    val margin = with(LocalDensity.current) { 80.dp.toPx() }
+    val edgeMargin = with(LocalDensity.current) { 80.dp.toPx() }
 
     fun rowAt(y: Float): String? = list.layoutInfo.visibleItemsInfo.firstOrNull {
         y >= it.offset && y < it.offset + it.size
     }?.key as? String
 
-    LaunchedEffect(dragged) {
-        if (dragged == null) return@LaunchedEffect
-        while (true) {
-            val info = list.layoutInfo
-            val distance = when {
-                pointerY < info.viewportStartOffset + margin -> pointerY - info.viewportStartOffset - margin
-                pointerY > info.viewportEndOffset - margin -> pointerY - info.viewportEndOffset + margin
-                else -> 0f
-            }
-            if (distance != 0f) {
-                list.scrollBy((distance / 5f).coerceIn(-40f, 40f))
-                target = rowAt(pointerY)
-            }
-            delay(16)
-        }
+    LaunchedEffect(pageIndex) {
+        page = pageIndex
+        list.scrollToItem(0)
     }
 
     fun play(id: String?) {
@@ -96,22 +87,66 @@ internal fun QueuePage(
             Text(stringResource(R.string.queue_opening), Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         }
         LazyColumn(
-            modifier = Modifier.weight(1f).testTag("listening-queue").pointerInput(list, opening) {
+            modifier = Modifier.weight(1f).testTag("listening-queue").pointerInput(list, opening, edgeMargin) {
+                var lastEdge = 0
+                var edgeTarget: String? = null
+                var movedAfterPageTurn = true
+
+                fun edgeAt(y: Float): Int {
+                    val margin = edgeMargin.coerceAtMost(size.height / 2f)
+                    return when {
+                        y < margin -> -1
+                        y > size.height - margin -> 1
+                        else -> 0
+                    }
+                }
+
                 if (!opening) detectQueueDrag(
                     findRow = { y -> rowAt(y + list.layoutInfo.viewportStartOffset) },
                     onStart = { id, y ->
-                        pointerY = y + list.layoutInfo.viewportStartOffset
                         dragged = id
-                        target = dragged
+                        target = id
+                        lastEdge = edgeAt(y)
+                        edgeTarget = null
+                        movedAfterPageTurn = true
                     },
-                    onMove = { y ->
-                        pointerY = y + list.layoutInfo.viewportStartOffset
-                        target = rowAt(pointerY)
+                    onMove = move@{ position ->
+                        if (position.x !in 0f..size.width.toFloat() || position.y !in 0f..size.height.toFloat()) {
+                            lastEdge = 0
+                            edgeTarget = null
+                            target = null
+                            return@move
+                        }
+                        movedAfterPageTurn = true
+                        val edge = edgeAt(position.y)
+                        val currentEntries = entries
+                        val currentLastPage = (currentEntries.size - 1).coerceAtLeast(0) / queuePageSize
+                        val currentPage = page.coerceIn(0, currentLastPage)
+                        val nextPage = currentPage + edge
+                        if (edge != lastEdge) {
+                            lastEdge = edge
+                            edgeTarget = null
+                            if (edge != 0 && nextPage in 0..currentLastPage) {
+                                val index = if (edge > 0) nextPage * queuePageSize
+                                    else ((nextPage + 1) * queuePageSize - 1).coerceAtMost(currentEntries.lastIndex)
+                                edgeTarget = currentEntries[index].id
+                                target = edgeTarget
+                                movedAfterPageTurn = false
+                                page = nextPage
+                                return@move
+                            }
+                        }
+                        val first = currentPage * queuePageSize
+                        val end = (first + queuePageSize).coerceAtMost(currentEntries.size)
+                        target = edgeTarget ?: rowAt(position.y + list.layoutInfo.viewportStartOffset)
+                            ?.takeIf { id -> currentEntries.subList(first, end).any { it.id == id } }
                     },
                     onEnd = { dropped ->
                         val from = dragged
                         val to = target
-                        if (dropped && from != null && to != null && from != to) reading.moveQueueEntry(from, to)
+                        if (dropped && movedAfterPageTurn && from != null && to != null && from != to) {
+                            reading.moveQueueEntry(from, to)
+                        }
                         dragged = null
                         target = null
                     },
@@ -139,7 +174,7 @@ internal fun QueuePage(
                     }
                 }
             }
-            items(entries, key = { it.id }) { entry ->
+            items(shownEntries, key = { it.id }) { entry ->
                 val active = entry.id == playback.queueEntryId
                 val highlight = when {
                     entry.id == target && entry.id != dragged -> MaterialTheme.colorScheme.outline
@@ -166,14 +201,19 @@ internal fun QueuePage(
                         label = R.string.queue_actions)
                 }
             }
+            if (entries.isNotEmpty()) item {
+                PagePager(pageIndex, lastPage + 1) { page = it }
+            }
         }
     }
 }
 
+private const val queuePageSize = 10
+
 private suspend fun PointerInputScope.detectQueueDrag(
     findRow: (Float) -> String?,
     onStart: (String, Float) -> Unit,
-    onMove: (Float) -> Unit,
+    onMove: (Offset) -> Unit,
     onEnd: (Boolean) -> Unit,
 ) {
     awaitEachGesture {
@@ -202,14 +242,14 @@ private suspend fun PointerInputScope.detectQueueDrag(
                 if (pointer.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
                 pointer.consume()
                 if (!pointer.pressed) {
-                    if (moved && pointer.position.x in 0f..size.width.toFloat()) {
-                        onMove(pointer.position.y)
-                        dropped = true
-                    }
+                    dropped = moved && pointer.position.x in 0f..size.width.toFloat() &&
+                        pointer.position.y in 0f..size.height.toFloat()
                     break
                 }
-                moved = moved || pointer.position.y != down.position.y
-                onMove(pointer.position.y)
+                if (pointer.position != pointer.previousPosition) {
+                    moved = true
+                    onMove(pointer.position)
+                }
             }
         } finally {
             onEnd(dropped)
