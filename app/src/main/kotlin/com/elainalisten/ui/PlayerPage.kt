@@ -87,7 +87,6 @@ internal fun PlayerPage(
     onOpenAzure: () -> Unit,
 ) {
     val state by reading.state.collectAsStateWithLifecycle()
-    val subtitles by reading.subtitles.collectAsStateWithLifecycle()
     val article = state.article
     if (article == null) {
         val resume by reading.resume.collectAsStateWithLifecycle()
@@ -179,8 +178,6 @@ internal fun PlayerPage(
                     }
                     PlayerAction(R.drawable.ic_speed, R.string.player_speed_action, Modifier.weight(1f)) { sheet = "speed" }
                     PlayerAction(R.drawable.ic_headphones, R.string.player_voice, Modifier.weight(1f)) { sheet = "voice" }
-                    PlayerAction(R.drawable.ic_subtitles, R.string.player_subtitle_settings,
-                        Modifier.weight(1f).testTag("player-subtitle-settings")) { sheet = "subtitles" }
                     PlayerAction(R.drawable.ic_clock, R.string.sleep_title, Modifier.weight(1f)) { sheet = "timer" }
                     PlayerAction(R.drawable.ic_article, R.string.read_original, Modifier.weight(1f).testTag("player-original"), onReadOriginal)
                     PlayerAction(R.drawable.ic_more, R.string.player_more, Modifier.weight(1f)) { sheet = "more" }
@@ -211,9 +208,6 @@ internal fun PlayerPage(
                             }
                         }
                     }
-                    "subtitles" -> SubtitleSettingsContent(
-                        subtitles, reading::setSubtitlesLocked, reading::setSubtitleSize, reading::setSubtitleColor,
-                    )
                     "timer" -> SleepTimerCard(reading)
                     "more" -> {
                         TextButton(onClick = { sheet = null; onOpenQueue() }) { Text(stringResource(R.string.nav_queue)) }

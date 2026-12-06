@@ -305,6 +305,12 @@
     <string name="player_subtitle_color_pink">粉</string>
     <string name="player_subtitle_color_green">绿</string>
     <string name="player_subtitle_close">关闭悬浮字幕</string>
+    <string name="floating_subtitle_show">显示悬浮字幕</string>
+    <string name="floating_subtitle_unlock">解锁悬浮字幕</string>
+    <string name="floating_subtitle_expand_controls">展开悬浮字幕设置</string>
+    <string name="floating_subtitle_collapse_controls">收起悬浮字幕设置</string>
+    <string name="floating_subtitle_increase_size">增大字幕字号</string>
+    <string name="floating_subtitle_decrease_size">减小字幕字号</string>
     <string name="full_translation_work">翻译全文</string>
     <string name="full_translation_chapter">翻译本章</string>
     <string name="full_translation_scope_work">发送当前篇的全部正文，共 %1$d 个自然段。</string>

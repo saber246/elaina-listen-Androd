@@ -128,6 +128,7 @@ internal data class ReadingState(
     val currentCharacter: Int? = null,
     val subtitleReadEnd: Int = 0,
     val subtitle: String? = null,
+    val subtitleNext: String? = null,
     val translationId: String? = null,
     val translationChapter: Int? = null,
     val positionMs: Long = 0,
@@ -839,13 +840,24 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         val position = (packet?.startMs ?: 0L) + offset
         val cueIndex = packet?.cues?.indexOfLast { it.startMs <= offset } ?: -1
         val cue = packet?.cues?.getOrNull(cueIndex)
+        val nextCue = packet?.cues?.getOrNull(cueIndex + 1)
         val sentence = cue?.range ?: part.sentences.first().range
-        val sentenceEnd = packet?.let { it.cues.getOrNull(cueIndex + 1)?.startMs ?: it.durationMs }
+        val sentenceEnd = packet?.let { nextCue?.startMs ?: it.durationMs }
         val progress = if (cue?.subtitle != null && sentenceEnd != null && sentenceEnd > cue.startMs) {
             ((offset - cue.startMs).toFloat() / (sentenceEnd - cue.startMs)).coerceIn(0f, 1f)
         } else null
         val slice = part.sentences.getOrNull(cueIndex)
         val spokenText = slice?.text.orEmpty()
+        val subtitleReady = cue != null && player.playbackState == Player.STATE_READY
+        val nextSubtitle = when {
+            !subtitleReady -> null
+            nextCue != null -> part.sentences.getOrNull(cueIndex + 1)?.text
+                .takeUnless { nextCue.subtitle.isNullOrBlank() }
+            else -> packets.getOrNull(index + 1)?.cues?.firstOrNull()?.subtitle
+                ?.takeUnless(String::isBlank)?.let {
+                    reading.parts.getOrNull(reading.first + index + 1)?.sentences?.firstOrNull()?.text
+                }
+        }
         val characterCount = spokenText.codePointCount(0, spokenText.length)
         val readCount = ((progress ?: 0f) * characterCount).toInt()
         val readEnd = spokenText.offsetByCodePoints(0, readCount)
@@ -859,7 +871,8 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                 sentenceRange = sentence,
                 sentenceProgress = progress,
                 currentCharacter = currentCharacter,
-                subtitle = spokenText.takeIf { cue?.subtitle != null && player.playbackState == Player.STATE_READY },
+                subtitle = spokenText.takeIf { subtitleReady && cue.subtitle != null },
+                subtitleNext = nextSubtitle,
                 subtitleReadEnd = readEnd,
                 playing = player.isPlaying,
                 playRequested = player.playWhenReady &&

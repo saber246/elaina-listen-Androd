@@ -49,6 +49,9 @@ class PlaybackService : MediaSessionService() {
     private val subtitlePrefs by lazy {
         getSharedPreferences(SubtitleSettings.PREFS, Context.MODE_PRIVATE)
     }
+    private val subtitlePreferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == SubtitleSettings.LOCKED) session.setCustomLayout(customButtons())
+    }
     private val floatingPreferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == FloatingSubtitleService.KEY_ENABLED || key == FloatingSubtitleService.KEY_CLOSED) {
             val enabled = isFloatingEnabled()
@@ -95,6 +98,7 @@ class PlaybackService : MediaSessionService() {
             }).build()
         floatingEnabled = isFloatingEnabled()
         floatingPrefs.registerOnSharedPreferenceChangeListener(floatingPreferenceListener)
+        subtitlePrefs.registerOnSharedPreferenceChangeListener(subtitlePreferenceListener)
         session.setCustomLayout(customButtons())
         addSession(session)
         reading.mediaPlayer.addListener(object : Player.Listener {
@@ -119,7 +123,7 @@ class PlaybackService : MediaSessionService() {
             }
         }
         scope.launch {
-            reading.state.map { it.subtitle to it.subtitleReadEnd }.distinctUntilChanged().collect {
+            reading.state.map { Triple(it.subtitle, it.subtitleReadEnd, it.subtitleNext) }.distinctUntilChanged().collect {
                 updateFloatingText()
             }
         }
@@ -128,16 +132,29 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    // Option B: keep the existing drawables with setCustomIconResId.
-    private fun customButtons(): List<CommandButton> = listOf(
-        CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-            .setCustomIconResId(if (favorite) R.drawable.ic_media_heart_filled else R.drawable.ic_media_heart_outline)
-            .setDisplayName(if (favorite) "Remove from favorites" else "Add to favorites")
-            .setSessionCommand(TOGGLE_FAVORITE).build(),
-        CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-            .setCustomIconResId(if (floatingEnabled) R.drawable.ic_media_words_on else R.drawable.ic_media_words_off)
-            .setDisplayName("Floating subtitles").setSessionCommand(TOGGLE_FLOATING).build(),
-    )
+    private fun customButtons(): List<CommandButton> {
+        val locked = floatingEnabled && subtitlePrefs.getBoolean(SubtitleSettings.LOCKED, false)
+        val floatingIcon = when {
+            locked -> R.drawable.ic_media_words_locked
+            floatingEnabled -> R.drawable.ic_media_words_on
+            else -> R.drawable.ic_media_words_off
+        }
+        val floatingAction = when {
+            locked -> R.string.floating_subtitle_unlock
+            floatingEnabled -> R.string.player_subtitle_close
+            else -> R.string.floating_subtitle_show
+        }
+        return listOf(
+            CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                .setCustomIconResId(if (favorite) R.drawable.ic_media_heart_filled else R.drawable.ic_media_heart_outline)
+                .setDisplayName(if (favorite) "Remove from favorites" else "Add to favorites")
+                .setSessionCommand(TOGGLE_FAVORITE).build(),
+            CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                .setCustomIconResId(floatingIcon)
+                .setDisplayName(getString(floatingAction))
+                .setSessionCommand(TOGGLE_FLOATING).build(),
+        )
+    }
 
     private suspend fun toggleFavorite() {
         val article = reading.state.value.article ?: return
@@ -158,9 +175,13 @@ class PlaybackService : MediaSessionService() {
 
     private fun toggleFloating() {
         if (isFloatingEnabled()) {
+            if (subtitlePrefs.getBoolean(SubtitleSettings.LOCKED, false)) {
+                reading.setSubtitlesLocked(false)
+                return
+            }
             floatingPrefs.edit().putBoolean(FloatingSubtitleService.KEY_CLOSED, true)
                 .putBoolean(FloatingSubtitleService.KEY_ENABLED, false).apply()
-            closeFloating()
+            stopService(Intent(this, FloatingSubtitleService::class.java))
         } else {
             floatingPrefs.edit().putBoolean(FloatingSubtitleService.KEY_CLOSED, false)
                 .putBoolean(FloatingSubtitleService.KEY_ENABLED, true).apply()
@@ -178,15 +199,12 @@ class PlaybackService : MediaSessionService() {
         val settings = SubtitleSettings.read(subtitlePrefs)
         val intent = Intent(this, FloatingSubtitleService::class.java).setAction(FloatingSubtitleService.ACTION_UPDATE)
             .putExtra(FloatingSubtitleService.EXTRA_TEXT, state.subtitle.orEmpty())
+            .putExtra(FloatingSubtitleService.EXTRA_NEXT_TEXT, state.subtitleNext)
             .putExtra(FloatingSubtitleService.EXTRA_READ_END, state.subtitleReadEnd)
             .putExtra(FloatingSubtitleService.EXTRA_SIZE, settings.size)
             .putExtra(FloatingSubtitleService.EXTRA_COLOR, settings.color.name)
             .putExtra(FloatingSubtitleService.EXTRA_LOCKED, settings.locked)
         startOverlayService(intent)
-    }
-
-    private fun closeFloating() {
-        startOverlayService(Intent(this, FloatingSubtitleService::class.java).setAction(FloatingSubtitleService.ACTION_CLOSE))
     }
 
     private fun setMetadata(title: String, durationMs: Long) {
@@ -239,6 +257,7 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession = session
     override fun onDestroy() {
         floatingPrefs.unregisterOnSharedPreferenceChangeListener(floatingPreferenceListener)
+        subtitlePrefs.unregisterOnSharedPreferenceChangeListener(subtitlePreferenceListener)
         stopService(Intent(this, FloatingSubtitleService::class.java))
         scope.cancel()
         removeSession(session)
