@@ -36,7 +36,21 @@ P4 至 P6 增加 Jsoup 1.24.1、NIO core library desugaring 2.1.5，以及 Andro
 
 ## Windows 一键安装到手机
 
-用 USB 数据线连接一台 ARM64 手机，解锁并允许 USB 调试。双击项目根目录的 [install-debug-to-phone.cmd](../install-debug-to-phone.cmd)，脚本会用当前源码构建并核对 ARM64 调试包，再通过 ADB 覆盖安装。终端显示 `Success` 后，可在输出中核对手机上的版本号。同签名的调试版支持保留数据升级。
+### 仅构建 ARM64 Debug APK
+
+进入桌面安装器实际使用的原始 `elaina listen` 项目目录，确认当前源码包含本次改动，在 PowerShell 中执行：
+
+```powershell
+.\gradlew.bat :app:assembleDebug '-PelainaAbi=arm64-v8a'
+```
+
+输出为 `app/build/outputs/apk/debug/app-debug.apk`。此命令不安装到手机。交付时记录提交号、APK 路径、版本与真机验证状态。
+
+### USB 覆盖安装（另行执行）
+
+连接一台 ARM64 手机，解锁并允许 USB 调试。使用桌面的 `install-debug-to-phone.cmd`：它先找脚本所在目录的 `gradlew.bat`，找不到再查找旁边的 `elaina listen` 目录。脚本从选定源码重新构建并核对调试包，再用 ADB 覆盖安装，不会导入任意现成 APK。终端显示 `Success` 后，可核对手机上的版本号。同签名调试版可保留数据升级；签名不一致时不要卸载旧版来规避。
+
+自动化任务不得把 USB 安装当成普通构建的一部分；仅在本次获得安装授权后运行脚本。
 
 ## Release APK
 
