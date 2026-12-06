@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -371,6 +373,10 @@ internal fun ElainaApp(
     }
 
     val safeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    var creativeMenuOpen by remember(backStackEntry) { mutableStateOf(false) }
+    var creativeCreateRequest by remember(backStackEntry) { mutableStateOf<CreativeCreateRequest?>(null) }
+    var creativeEditing by remember(backStackEntry) { mutableStateOf(false) }
+    var creativeBusy by remember(backStackEntry) { mutableStateOf(false) }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = safeInsets,
@@ -399,6 +405,32 @@ internal fun ElainaApp(
                         }
                     },
                     actions = {
+                        if (destination == Destination.Creative && !creativeEditing) {
+                            Box {
+                                IconButton(
+                                    onClick = { creativeMenuOpen = true },
+                                    enabled = !creativeBusy && creativeCreateRequest == null,
+                                ) {
+                                    Icon(painterResource(R.drawable.ic_add), stringResource(R.string.creative_add))
+                                }
+                                DropdownMenu(creativeMenuOpen, onDismissRequest = { creativeMenuOpen = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.creative_new_draft)) },
+                                        onClick = {
+                                            creativeMenuOpen = false
+                                            creativeCreateRequest = CreativeCreateRequest.Draft
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.creative_new_outline)) },
+                                        onClick = {
+                                            creativeMenuOpen = false
+                                            creativeCreateRequest = CreativeCreateRequest.Outline
+                                        },
+                                    )
+                                }
+                            }
+                        }
                         if (destination == Destination.Browser) {
                             BrowserTabActions(tabs) { scope.launch { snackbar.showSnackbar(limit) } }
                         }
@@ -503,15 +535,7 @@ internal fun ElainaApp(
             }
             composable(Destination.My.route) {
                 val downloads by reading.downloads.items.collectAsStateWithLifecycle()
-                val seriesCount by produceState(0, bookmarksByWork, catalogs) {
-                    value = withContext(Dispatchers.Default) {
-                        val known = catalogs.values.flatMap { catalog -> catalog.entries.map { "pixiv:${it.id}" to catalog.id } }.toMap()
-                        bookmarksByWork.mapNotNull { (id, bookmark) ->
-                            if (id.startsWith("pixiv:")) known[id] ?: bookmark.pixivSeries()?.id else null
-                        }.distinct().size
-                    }
-                }
-                MyPage(bookmarksByWork.values.toList(), seriesCount, allQueue.size, downloads.size,
+                MyPage(bookmarksByWork.values.toList(), allQueue.size, downloads.size, favorites.size,
                     onNavigate = {
                         if (it == Destination.Recommendations) {
                             focusRecommendations = true
@@ -523,8 +547,19 @@ internal fun ElainaApp(
                         open(Destination.SavedArticle)
                     })
             }
-            composable(Destination.Creative.route) {
-                CreativePage(onSettings = { open(Destination.AiSettings) })
+            composable(Destination.Creative.route) { entry ->
+                val active = entry == backStackEntry
+                CreativePage(
+                    onSettings = { open(Destination.AiSettings) },
+                    createRequest = creativeCreateRequest.takeIf { active },
+                    onCreateConsumed = { if (active) creativeCreateRequest = null },
+                    onEditorStateChanged = { editing, busy ->
+                        if (active) {
+                            creativeEditing = editing
+                            creativeBusy = busy
+                        }
+                    },
+                )
             }
             composable(Destination.AiSettings.route) { AiSettingsPage() }
             composable(Destination.Browser.route) {

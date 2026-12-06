@@ -340,7 +340,7 @@ class SeriesLibraryTest {
             compose.onNodeWithText("系列").assertDoesNotExist()
 
             list.performScrollToNode(hasText("分页测试系列 2"))
-            compose.onNode(hasText("已收藏 2 话") and hasAnyAncestor(hasTestTag("bookmark-series-632202")),
+            compose.onNode(hasText("书架已有 2 话") and hasAnyAncestor(hasTestTag("bookmark-series-632202")),
                 useUnmergedTree = true).assertIsDisplayed()
             val first = compose.onNodeWithText("分页测试单篇 1").getUnclippedBoundsInRoot()
             val second = compose.onNodeWithText("分页测试系列 2").getUnclippedBoundsInRoot()

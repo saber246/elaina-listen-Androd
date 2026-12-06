@@ -5,7 +5,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
@@ -40,8 +39,15 @@ private data class CreativeListItem(
     val delete: suspend () -> Unit,
 )
 
+internal enum class CreativeCreateRequest { Draft, Outline }
+
 @Composable
-internal fun CreativePage(onSettings: () -> Unit) {
+internal fun CreativePage(
+    onSettings: () -> Unit,
+    createRequest: CreativeCreateRequest?,
+    onCreateConsumed: () -> Unit,
+    onEditorStateChanged: (editing: Boolean, busy: Boolean) -> Unit,
+) {
     val app = LocalContext.current.applicationContext as ElainaApplication
     val dao = app.database.creative()
     val projects by remember(dao) { dao.projects() }.collectAsStateWithLifecycle(emptyList())
@@ -50,7 +56,6 @@ internal fun CreativePage(onSettings: () -> Unit) {
     var opened by remember { mutableStateOf<CreativeProject?>(null) }
     var openedOutline by remember { mutableStateOf<OutlineProject?>(null) }
     val scope = rememberCoroutineScope()
-    var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<CreativeListItem?>(null) }
     var removing by remember { mutableStateOf<CreativeListItem?>(null) }
     var name by remember { mutableStateOf("") }
@@ -75,6 +80,20 @@ internal fun CreativePage(onSettings: () -> Unit) {
 
     val current = opened
     val outline = openedOutline
+    SideEffect { onEditorStateChanged(current != null || outline != null, busy) }
+    LaunchedEffect(createRequest) {
+        if (createRequest != null) {
+            onCreateConsumed()
+            if (!busy && opened == null && openedOutline == null) {
+                update {
+                    when (createRequest) {
+                        CreativeCreateRequest.Draft -> opened = CreativeProject().also { dao.save(it) }
+                        CreativeCreateRequest.Outline -> openedOutline = OutlineProject().also { outlines.saveDraft(it) }
+                    }
+                }
+            }
+        }
+    }
     if (current != null) {
         key(current.id) { ContinuationEditor(app, current, onClose = { opened = null }, onSettings) }
         return
@@ -96,25 +115,6 @@ internal fun CreativePage(onSettings: () -> Unit) {
     }
     val date = remember { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT) }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Box {
-                    IconButton(onClick = { adding = true }, enabled = !busy) {
-                        Icon(painterResource(R.drawable.ic_add), stringResource(R.string.creative_add))
-                    }
-                    DropdownMenu(adding, onDismissRequest = { adding = false }) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.creative_new_draft)) }, onClick = {
-                            adding = false
-                            update { opened = CreativeProject().also { dao.save(it) } }
-                        })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.creative_new_outline)) }, onClick = {
-                            adding = false
-                            update { openedOutline = OutlineProject().also { outlines.saveDraft(it) } }
-                        })
-                    }
-                }
-            }
-        }
         if (recent.isEmpty()) item { Text(stringResource(R.string.creative_empty)) }
         if (failed) item { Text(stringResource(R.string.creative_update_failed), color = MaterialTheme.colorScheme.error) }
         items(recent.sortedByDescending { it.updatedAt }, key = { (if (it.outline) "outline-" else "draft-") + it.id }) { entry ->

@@ -36,6 +36,6 @@ internal enum class Destination(
 internal val topLevelDestinations = listOf(
     Destination.Home,
     Destination.Browser,
-    Destination.My,
     Destination.Creative,
+    Destination.My,
 )
