@@ -60,7 +60,8 @@ internal fun HomePage(
             } else {
                 Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    CoverImage(recent.coverUrl, recent.coverAttemptedAt, Modifier.size(96.dp, 128.dp))
+                    CoverImage(recent.coverUrl, recent.coverAttemptedAt, Modifier.size(96.dp, 128.dp),
+                        savedSource = recent.url)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(recent.displayName ?: recent.title, style = MaterialTheme.typography.titleLarge,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -121,16 +122,13 @@ internal fun HomeInputButton(onClick: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HomeShortcut(icon: Int, title: Int, count: Int, tag: String, onClick: () -> Unit) {
+private fun HomeShortcut(icon: Int, title: Int, @Suppress("UNUSED_PARAMETER") count: Int, tag: String, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        BadgedBox(badge = { if (count > 0) Badge { Text(count.toString()) } }) {
-            Surface(onClick, Modifier.size(48.dp).testTag(tag), shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(painterResource(icon), stringResource(title), Modifier.size(24.dp))
-                }
+        Surface(onClick, Modifier.size(48.dp).testTag(tag), shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(painterResource(icon), stringResource(title), Modifier.size(24.dp))
             }
         }
         Text(stringResource(title), style = MaterialTheme.typography.labelMedium)

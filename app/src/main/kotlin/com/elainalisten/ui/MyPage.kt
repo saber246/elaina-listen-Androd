@@ -200,7 +200,8 @@ internal fun ShelfCard(
 ) {
     Card(onClick = onClick, modifier = modifier, colors = filledCardColors()) {
         Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            CoverImage(book.coverUrl, book.coverAttemptedAt, Modifier.fillMaxWidth().height(coverHeight))
+            CoverImage(book.coverUrl, book.coverAttemptedAt, Modifier.fillMaxWidth().height(coverHeight),
+                savedSource = book.url)
             Text(book.displayName ?: book.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleSmall)
             BookmarkProgress(book)

@@ -4,33 +4,15 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.border
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextOverflow
-import com.elainalisten.ui.theme.themeGold
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -52,30 +34,23 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.elainalisten.R
-import com.elainalisten.article.PixivNovel
 import com.elainalisten.data.Bookmark
 import com.elainalisten.data.PixivCatalog
 import com.elainalisten.playback.ReadingViewModel
+import com.elainalisten.ui.theme.themeGold
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
-import kotlin.math.abs
 
 @Composable
 internal fun QueuePage(
-    reading: ReadingViewModel, catalogs: Map<String, PixivCatalog>, onPlayer: () -> Unit, onFailure: () -> Unit,
+    reading: ReadingViewModel, @Suppress("UNUSED_PARAMETER") catalogs: Map<String, PixivCatalog>,
+    onPlayer: () -> Unit, onFailure: () -> Unit,
     onDownload: (String) -> Unit,
 ) {
     val playback by reading.state.collectAsStateWithLifecycle()
     val entries by reading.queue.collectAsStateWithLifecycle()
     val progress by reading.workProgress.collectAsStateWithLifecycle()
     LaunchedEffect(entries.map { it.id }.toSet()) { reading.backfillLibraryCovers() }
-    val seriesSizes = remember(catalogs) {
-        buildMap {
-            for (catalog in catalogs.values) {
-                for (episode in catalog.entries) put(episode.id, catalog.entries.size)
-            }
-        }
-    }
     val scope = rememberCoroutineScope()
     var opening by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
@@ -84,10 +59,9 @@ internal fun QueuePage(
     var pointerY by remember { mutableFloatStateOf(0f) }
     val margin = with(LocalDensity.current) { 80.dp.toPx() }
 
-    fun updateTarget() {
-        target = list.layoutInfo.visibleItemsInfo.filter { it.key is String }
-            .minByOrNull { abs(it.offset + it.size / 2f - pointerY) }?.key as? String
-    }
+    fun rowAt(y: Float): String? = list.layoutInfo.visibleItemsInfo.firstOrNull {
+        y >= it.offset && y < it.offset + it.size
+    }?.key as? String
 
     LaunchedEffect(dragged) {
         if (dragged == null) return@LaunchedEffect
@@ -100,7 +74,7 @@ internal fun QueuePage(
             }
             if (distance != 0f) {
                 list.scrollBy((distance / 5f).coerceIn(-40f, 40f))
-                updateTarget()
+                target = rowAt(pointerY)
             }
             delay(16)
         }
@@ -124,12 +98,7 @@ internal fun QueuePage(
         LazyColumn(
             modifier = Modifier.weight(1f).testTag("listening-queue").pointerInput(list, opening) {
                 if (!opening) detectQueueDrag(
-                    findRow = { y ->
-                        val coordinate = y + list.layoutInfo.viewportStartOffset
-                        list.layoutInfo.visibleItemsInfo.firstOrNull {
-                            coordinate >= it.offset && coordinate < it.offset + it.size
-                        }?.key as? String
-                    },
+                    findRow = { y -> rowAt(y + list.layoutInfo.viewportStartOffset) },
                     onStart = { id, y ->
                         pointerY = y + list.layoutInfo.viewportStartOffset
                         dragged = id
@@ -137,7 +106,7 @@ internal fun QueuePage(
                     },
                     onMove = { y ->
                         pointerY = y + list.layoutInfo.viewportStartOffset
-                        updateTarget()
+                        target = rowAt(pointerY)
                     },
                     onEnd = { dropped ->
                         val from = dragged
@@ -150,7 +119,7 @@ internal fun QueuePage(
             },
             state = list,
             contentPadding = PaddingValues(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (entries.isEmpty()) {
                 item { Text(stringResource(R.string.queue_empty), style = MaterialTheme.typography.bodyLarge) }
@@ -171,47 +140,30 @@ internal fun QueuePage(
                 }
             }
             items(entries, key = { it.id }) { entry ->
-                val seriesDetails = seriesSizes[PixivNovel.novelId(entry.sourceUrl)]
-                    ?.let { stringResource(R.string.series_episode_count, it) }
                 val active = entry.id == playback.queueEntryId
-                val colors = MaterialTheme.colorScheme
-                Card(onClick = { play(entry.id) }, enabled = !opening,
-                    modifier = Modifier.fillMaxWidth().testTag("queue-" + entry.id),
-                    colors = CardDefaults.cardColors(containerColor = when {
-                        active -> colors.primaryContainer
-                        entry.id == target -> colors.surfaceContainerHighest
-                        else -> colors.surfaceContainer
-                    })) {
-                    Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (active && playback.generating) {
-                            CircularProgressIndicator(Modifier.size(24.dp), color = themeGold, strokeWidth = 2.dp)
-                        } else {
-                            val playing = active && playback.playing
-                            val scale = if (playing) {
-                                val animation = rememberInfiniteTransition(label = "queue playback")
-                                val pulse by animation.animateFloat(0.8f, 1f,
-                                    infiniteRepeatable(tween(380), RepeatMode.Reverse), label = "waveform")
-                                pulse
-                            } else 1f
-                            Icon(painterResource(if (active) R.drawable.ic_player else R.drawable.ic_drag), null,
-                                Modifier.size(24.dp).graphicsLayer { scaleY = scale },
-                                tint = if (active) themeGold else colors.onSurfaceVariant)
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(entry.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(seriesDetails ?: listeningStatus(progress[Bookmark.workKey(entry.id, entry.sourceUrl)]),
-                                style = MaterialTheme.typography.bodySmall)
-                        }
-                        LibraryCardMenu("queue-actions-" + entry.id,
-                            LibraryMenuAction(R.string.library_download_audio) { onDownload(entry.id) },
-                            LibraryMenuAction(R.string.bookmarks_resume, enabled = !opening) { play(entry.id) },
-                            LibraryMenuAction(R.string.queue_remove) { reading.removeQueueEntry(entry.id) },
-                            label = R.string.queue_actions)
-                        IconButton(onClick = { reading.removeQueueEntry(entry.id) }) {
-                            Icon(painterResource(R.drawable.ic_remove), stringResource(R.string.queue_remove_action))
-                        }
-                    }
+                val highlight = when {
+                    entry.id == target && entry.id != dragged -> MaterialTheme.colorScheme.outline
+                    active -> themeGold
+                    else -> null
+                }
+                val cardModifier = Modifier.testTag("queue-" + entry.id)
+                LibraryCard(
+                    title = entry.title,
+                    count = entry.characterCount?.toLong(),
+                    coverUrl = entry.coverUrl,
+                    coverAttemptedAt = entry.coverAttemptedAt,
+                    onClick = { play(entry.id) },
+                    modifier = if (highlight == null) cardModifier
+                        else cardModifier.border(2.dp, highlight, CardDefaults.shape),
+                    enabled = !opening,
+                    savedSource = entry.sourceUrl,
+                    status = listeningStatus(progress[Bookmark.workKey(entry.id, entry.sourceUrl)]),
+                ) {
+                    LibraryCardMenu("queue-actions-" + entry.id,
+                        LibraryMenuAction(R.string.library_download_audio) { onDownload(entry.id) },
+                        LibraryMenuAction(R.string.bookmarks_resume, enabled = !opening) { play(entry.id) },
+                        LibraryMenuAction(R.string.queue_remove) { reading.removeQueueEntry(entry.id) },
+                        label = R.string.queue_actions)
                 }
             }
         }
@@ -241,17 +193,22 @@ private suspend fun PointerInputScope.detectQueueDrag(
 
         // Once the hold succeeds, take moves before the LazyColumn can interpret them as scrolling.
         onStart(row, down.position.y)
+        var moved = false
         var dropped = false
         try {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (event.changes.any { it.id != down.id && it.pressed }) break
+                if (pointer.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
                 pointer.consume()
                 if (!pointer.pressed) {
-                    dropped = true
+                    if (moved && pointer.position.x in 0f..size.width.toFloat()) {
+                        onMove(pointer.position.y)
+                        dropped = true
+                    }
                     break
                 }
+                moved = moved || pointer.position.y != down.position.y
                 onMove(pointer.position.y)
             }
         } finally {

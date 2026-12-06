@@ -40,19 +40,20 @@ import com.elainalisten.R
 @Composable
 internal fun CoverImage(url: String?, attemptedAt: Long?, modifier: Modifier = Modifier, savedSource: String? = null) {
     val images = (LocalContext.current.applicationContext as ElainaApplication).coverImages
-    val request = if (savedSource == null) {
-        remember(images, url, attemptedAt) { images.request(url, attemptedAt).build() }
-    } else {
-        val revision by images.savedRevision.collectAsState()
-        remember(images, savedSource, revision) {
-            images.request(null, null).data(images.savedCover(savedSource)).build()
-        }
+    val revision = if (savedSource != null) images.savedRevision.collectAsState().value else null
+    val savedCover = remember(images, savedSource, revision) { savedSource?.let(images::savedCover) }
+    var savedCoverFailed by remember(images, savedSource, savedCover, revision) { mutableStateOf(false) }
+    val localCover = savedCover?.takeUnless { savedCoverFailed }
+    val request = remember(images, localCover, url, attemptedAt) {
+        if (localCover != null) images.request(null, null).data(localCover).build()
+        else images.request(url, attemptedAt).build()
     }
     Surface(modifier, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Box(contentAlignment = Alignment.Center) {
             Icon(painterResource(R.drawable.ic_article), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             AsyncImage(model = request, imageLoader = images.loader, contentDescription = null,
-                modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop,
+                onError = { if (localCover != null) savedCoverFailed = true })
         }
     }
 }

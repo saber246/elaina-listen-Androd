@@ -383,11 +383,8 @@ private fun BrowserHome(
     onPin: (Bookmark, Boolean) -> Unit,
 ) {
     var removing by remember { mutableStateOf<Bookmark?>(null) }
-    var search by rememberSaveable { mutableStateOf("") }
-    val visible = remember(websites, search) {
-        val query = search.trim()
-        websites.filter { it.title.contains(query, ignoreCase = true) || it.url.orEmpty().contains(query, ignoreCase = true) }
-            .sortedWith(compareByDescending(Bookmark::websitePinned).thenByDescending(Bookmark::updatedAt))
+    val visible = remember(websites) {
+        websites.sortedWith(compareByDescending(Bookmark::websitePinned).thenByDescending(Bookmark::updatedAt))
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -395,13 +392,6 @@ private fun BrowserHome(
             Text(stringResource(R.string.browser_home), style = MaterialTheme.typography.headlineSmall)
             Text(stringResource(if (websites.isEmpty()) R.string.browser_empty else R.string.website_collection),
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (websites.isNotEmpty()) item {
-            OutlinedTextField(search, { search = it }, label = { Text(stringResource(R.string.website_search)) },
-                modifier = Modifier.fillMaxWidth(), singleLine = true)
-        }
-        if (websites.isNotEmpty() && visible.isEmpty()) item {
-            Text(stringResource(R.string.website_search_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
