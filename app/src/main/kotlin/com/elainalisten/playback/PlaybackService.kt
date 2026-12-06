@@ -7,15 +7,19 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import androidx.annotation.OptIn
 import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
 import com.elainalisten.ElainaApplication
 import com.elainalisten.MainActivity
 import com.elainalisten.R
@@ -23,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
@@ -32,40 +37,62 @@ class PlaybackService : MediaSessionService() {
     private lateinit var session: MediaSession
     private lateinit var openPlayer: PendingIntent
     private var preparing = false
+    private var favorite = false
+    private var floatingEnabled = false
+    private val database get() = (application as ElainaApplication).database
 
     override fun onCreate() {
         super.onCreate()
-        openPlayer = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                .putExtra(EXTRA_OPEN_PLAYER, true),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        openPlayer = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(EXTRA_OPEN_PLAYER, true), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notifications = getSystemService(NotificationManager::class.java)
-        notifications.createNotificationChannel(NotificationChannel(
-            CHANNEL_ID, getString(R.string.playback_channel), NotificationManager.IMPORTANCE_LOW,
-        ))
+        notifications.createNotificationChannel(NotificationChannel(CHANNEL_ID,
+            getString(R.string.playback_channel), NotificationManager.IMPORTANCE_LOW))
         setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this)
-            .setNotificationId(NOTIFICATION_ID)
-            .setChannelId(CHANNEL_ID)
-            .setChannelName(R.string.playback_channel)
-            .build().apply { setSmallIcon(R.drawable.ic_headphones) })
+            .setNotificationId(NOTIFICATION_ID).setChannelId(CHANNEL_ID)
+            .setChannelName(R.string.playback_channel).build().apply { setSmallIcon(R.drawable.ic_headphones) })
         session = MediaSession.Builder(this, reading.mediaPlayer)
             .setSessionActivity(openPlayer)
             .setCallback(object : MediaSession.Callback {
-                override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo):
-                    MediaSession.ConnectionResult {
+                override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
                     val commands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
-                        .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
-                        .remove(Player.COMMAND_SET_MEDIA_ITEM)
-                        .build()
+                        .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS).remove(Player.COMMAND_SET_MEDIA_ITEM).build()
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
-                        .setAvailablePlayerCommands(commands).build()
+                        .setAvailablePlayerCommands(commands).setAvailableSessionCommands(
+                            MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                                .add(TOGGLE_FAVORITE).add(TOGGLE_FLOATING).build()).build()
+                }
+
+                override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo,
+                    customCommand: SessionCommand, args: android.os.Bundle): com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.SessionResult> {
+                    when (customCommand.customAction) {
+                        ACTION_FAVORITE -> scope.launch { toggleFavorite() }
+                        ACTION_FLOATING -> toggleFloating()
+                    }
+                    return com.google.common.util.concurrent.Futures.immediateFuture(
+                        androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS))
                 }
             }).build()
+        session.setCustomLayout(customButtons())
         addSession(session)
+        reading.mediaPlayer.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { refreshMetadata(mediaItem) }
+            override fun onEvents(player: Player, events: Player.Events) { updateFloatingText() }
+        })
         scope.launch {
             reading.state.collect { state ->
+                val article = state.article
+                floatingEnabled = isFloatingEnabled()
+                if (article == null || (!state.playRequested && !state.playing && !state.generating && !state.turningPage)) {
+                    closeFloating()
+                } else {
+                    val key = com.elainalisten.data.Bookmark.workKey(com.elainalisten.data.Bookmark.idFor(article), article.sourceUrl)
+                    favorite = database.bookmarks().findFavorite(key) != null
+                    setMetadata(article.title, state.estimatedTotalMs)
+                    updateFloatingText()
+                    session.setCustomLayout(customButtons())
+                }
                 if (preparing && !state.generating && !state.turningPage && !state.playRequested) {
                     preparing = false
                     stopForeground(STOP_FOREGROUND_REMOVE)
@@ -75,45 +102,119 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    // Option B: keep the existing drawables with setCustomIconResId.
+    private fun customButtons(): List<CommandButton> = listOf(
+        CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+            .setCustomIconResId(if (favorite) R.drawable.ic_media_heart_filled else R.drawable.ic_media_heart_outline)
+            .setDisplayName(if (favorite) "Remove from favorites" else "Add to favorites")
+            .setSessionCommand(TOGGLE_FAVORITE).build(),
+        CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+            .setCustomIconResId(if (floatingEnabled) R.drawable.ic_media_words_on else R.drawable.ic_media_words_off)
+            .setDisplayName("Floating subtitles").setSessionCommand(TOGGLE_FLOATING).build(),
+    )
+
+    private suspend fun toggleFavorite() {
+        val article = reading.state.value.article ?: return
+        val id = com.elainalisten.data.Bookmark.idFor(article)
+        val bookmark = database.bookmarks().find(id) ?: return
+        val key = com.elainalisten.data.Bookmark.workKey(id, article.sourceUrl)
+        val current = database.bookmarks().findFavorite(key)
+        if (current == null) {
+            database.bookmarks().saveFavorite(com.elainalisten.data.FavoriteWork(key,
+                bookmark.copy(likedAt = System.currentTimeMillis())))
+            favorite = true
+        } else {
+            database.bookmarks().unlike(key)
+            favorite = false
+        }
+        session.setCustomLayout(customButtons())
+    }
+
+    private fun toggleFloating() {
+        val prefs = getSharedPreferences(FloatingSubtitleService.PREFS, Context.MODE_PRIVATE)
+        floatingEnabled = isFloatingEnabled()
+        if (floatingEnabled) {
+            prefs.edit().putBoolean(FloatingSubtitleService.KEY_CLOSED, true).apply()
+            prefs.edit().putBoolean(FloatingSubtitleService.KEY_ENABLED, false).apply()
+            startOverlayService(Intent(this, FloatingSubtitleService::class.java).setAction(FloatingSubtitleService.ACTION_CLOSE))
+            floatingEnabled = false
+        } else {
+            prefs.edit().putBoolean(FloatingSubtitleService.KEY_CLOSED, false).apply()
+            prefs.edit().putBoolean(FloatingSubtitleService.KEY_ENABLED, true).apply()
+            FloatingSubtitleService.requestEnable(this)
+            floatingEnabled = true
+        }
+        session.setCustomLayout(customButtons())
+        updateFloatingText()
+    }
+
+    private fun isFloatingEnabled(): Boolean = getSharedPreferences(FloatingSubtitleService.PREFS, Context.MODE_PRIVATE)
+        .getBoolean(FloatingSubtitleService.KEY_ENABLED, false) && !getSharedPreferences(FloatingSubtitleService.PREFS, Context.MODE_PRIVATE)
+        .getBoolean(FloatingSubtitleService.KEY_CLOSED, false)
+
+    private fun updateFloatingText() {
+        val state = reading.state.value
+        val intent = Intent(this, FloatingSubtitleService::class.java).setAction(FloatingSubtitleService.ACTION_UPDATE)
+            .putExtra(FloatingSubtitleService.EXTRA_TEXT, state.subtitle.orEmpty())
+            .putExtra(FloatingSubtitleService.EXTRA_ENABLED, state.article != null && isFloatingEnabled())
+            .putExtra(FloatingSubtitleService.EXTRA_LOCKED, reading.subtitles.value.locked)
+        startOverlayService(intent)
+    }
+
+    private fun closeFloating() {
+        startOverlayService(Intent(this, FloatingSubtitleService::class.java).setAction(FloatingSubtitleService.ACTION_CLOSE))
+    }
+
+    private fun setMetadata(title: String, durationMs: Long) {
+        val meta = MediaMetadata.Builder().setTitle(title).setArtist(null).setDurationMs(durationMs)
+            .setArtworkUri(Uri.parse("android.resource://$packageName/${R.drawable.media_cover_placeholder}")).build()
+        val player = reading.mediaPlayer
+        for (index in 0 until player.mediaItemCount) {
+            val item = player.getMediaItemAt(index)
+            if (item.mediaMetadata.title != title || item.mediaMetadata.artworkUri == null) {
+                player.replaceMediaItem(index, item.buildUpon().setMediaMetadata(meta).build())
+            }
+        }
+        refreshMetadata(player.currentMediaItem)
+    }
+
+    private fun refreshMetadata(item: MediaItem?) {
+        val state = reading.state.value
+        val duration = state.estimatedTotalMs.coerceAtLeast(state.readyDurationMs)
+        if (item == null || duration <= 0) return
+        val metadata = item.mediaMetadata.buildUpon().setTitle(state.article?.title ?: item.mediaMetadata.title)
+            .setArtist(null).setArtworkUri(Uri.parse("android.resource://$packageName/${R.drawable.media_cover_placeholder}")).build()
+        val current = reading.mediaPlayer.currentMediaItem
+        if (current != null && current.mediaMetadata != metadata) {
+            reading.mediaPlayer.replaceMediaItem(reading.mediaPlayer.currentMediaItemIndex,
+                current.buildUpon().setMediaMetadata(metadata).build())
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action != PREPARE_PLAYBACK) return super.onStartCommand(intent, flags, startId)
         if (!isPlaybackOngoing) {
             preparing = true
             val notification = Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_headphones)
-                .setContentTitle(reading.state.value.article?.title ?: getString(R.string.app_name))
-                .setContentText(getString(R.string.playback_preparing))
-                .setContentIntent(openPlayer)
-                .setOngoing(true)
-                .build()
-            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            } else {
-                0
-            }
+                .setSmallIcon(R.drawable.ic_headphones).setContentTitle(reading.state.value.article?.title ?: getString(R.string.app_name))
+                .setContentText(getString(R.string.playback_preparing)).setContentIntent(openPlayer).setOngoing(true).build()
+            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
-            if (!reading.state.value.playRequested) {
-                preparing = false
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                if (reading.mediaPlayer.mediaItemCount == 0) stopSelf()
-            }
+            if (!reading.state.value.playRequested) { preparing = false; stopForeground(STOP_FOREGROUND_REMOVE); if (reading.mediaPlayer.mediaItemCount == 0) stopSelf() }
         }
         return START_NOT_STICKY
     }
 
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
         val state = reading.state.value
-        if (!startInForegroundRequired && (state.turningPage || (state.generating && state.playRequested))) {
-            if (session.player.mediaItemCount == 0) return
-        }
+        if (!startInForegroundRequired && (state.turningPage || (state.generating && state.playRequested)) && session.player.mediaItemCount == 0) return
         if (startInForegroundRequired) preparing = false
-        super.onUpdateNotification(session, startInForegroundRequired || state.turningPage ||
-            (state.generating && state.playRequested && session.player.mediaItemCount > 0))
+        super.onUpdateNotification(session, startInForegroundRequired || state.turningPage || (state.generating && state.playRequested && session.player.mediaItemCount > 0))
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession = session
-
     override fun onDestroy() {
+        closeFloating()
         scope.cancel()
         removeSession(session)
         session.release()
@@ -125,10 +226,11 @@ class PlaybackService : MediaSessionService() {
         private const val PREPARE_PLAYBACK = "com.elainalisten.PREPARE_PLAYBACK"
         private const val CHANNEL_ID = "reading"
         private const val NOTIFICATION_ID = 101
-
-        fun prepare(context: Context) {
-            ContextCompat.startForegroundService(context, Intent(context, PlaybackService::class.java)
-                .setAction(PREPARE_PLAYBACK))
-        }
+        private const val ACTION_FAVORITE = "com.elainalisten.TOGGLE_FAVORITE"
+        private const val ACTION_FLOATING = "com.elainalisten.TOGGLE_FLOATING"
+        private val TOGGLE_FAVORITE = SessionCommand(ACTION_FAVORITE, android.os.Bundle.EMPTY)
+        private val TOGGLE_FLOATING = SessionCommand(ACTION_FLOATING, android.os.Bundle.EMPTY)
+        fun prepare(context: Context) { androidx.core.content.ContextCompat.startForegroundService(context, Intent(context, PlaybackService::class.java).setAction(PREPARE_PLAYBACK)) }
     }
 }
+
