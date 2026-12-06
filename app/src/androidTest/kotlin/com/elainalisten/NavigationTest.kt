@@ -1,6 +1,7 @@
 package com.elainalisten
 
 import android.view.KeyEvent
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -21,19 +22,15 @@ class NavigationTest {
     @Test
     fun homeAndBottomBarReachAllPrimaryPages() {
         compose.runOnIdle { (compose.activity.application as ElainaApplication).browser.showHome() }
-        compose.onNodeWithText(text(R.string.home_browse_action)).assertIsDisplayed()
+        compose.onNodeWithTag("home-input").assertIsDisplayed()
         compose.onNodeWithTag("tab-home").assertIsSelected()
-
-        compose.onNodeWithText(text(R.string.home_browse_action)).performClick()
+        compose.onNodeWithTag("mini-player").assertDoesNotExist()
+        compose.onNodeWithTag("tab-browser").performClick().assertIsSelected()
         compose.onNodeWithText(text(R.string.browser_empty)).assertIsDisplayed()
-        compose.onNodeWithTag("tab-browser").assertDoesNotExist()
-        compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
+        compose.onNodeWithTag("tab-my").performClick().assertIsSelected()
+        compose.onNodeWithText(text(R.string.my_shelf)).assertIsDisplayed()
         compose.onNodeWithTag("tab-creative").performClick().assertIsSelected()
-        compose.onNodeWithText(text(R.string.ai_continue)).assertIsDisplayed()
-
-        compose.onNodeWithTag("tab-player").performClick().assertIsSelected()
-        val title = compose.activity.reading.state.value.article?.title ?: text(R.string.player_empty)
-        compose.onNodeWithText(title).assertIsDisplayed()
+        compose.onNodeWithContentDescription(text(R.string.creative_add)).assertIsDisplayed()
 
         compose.onNodeWithTag("tab-bookmarks").assertDoesNotExist()
         compose.onNodeWithTag("tab-queue").assertDoesNotExist()
@@ -46,24 +43,25 @@ class NavigationTest {
         compose.onNodeWithText(text(R.string.nav_queue)).assertIsDisplayed()
         compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
         compose.onNodeWithTag("tab-home").assertIsSelected()
-        compose.onNodeWithText(text(R.string.home_browse_action)).assertIsDisplayed()
+        compose.onNodeWithTag("tab-home").assertIsDisplayed()
 
-        compose.onNodeWithText(text(R.string.home_browse_action)).performClick()
+        compose.onNodeWithTag("tab-browser").performClick()
         compose.onNodeWithText(text(R.string.browser_empty)).assertIsDisplayed()
     }
 
     @Test
     fun voicePageReturnsToItsEntryPoint() {
+        compose.onNodeWithTag("tab-my").performClick()
         compose.onNodeWithContentDescription(text(R.string.nav_settings)).performClick()
         compose.onNodeWithText(text(R.string.nav_settings)).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.nav_voices)).performClick()
+        compose.onNodeWithText(text(R.string.nav_voices)).performScrollTo().performClick()
         compose.onNodeWithText(text(R.string.voice_default_label)).assertIsDisplayed()
 
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         compose.onNodeWithText(text(R.string.nav_settings)).assertIsDisplayed()
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-        compose.onNodeWithText(text(R.string.home_browse_action)).assertIsDisplayed()
+        compose.onNodeWithTag("tab-home").assertIsDisplayed()
     }
 
     @Test
@@ -85,15 +83,18 @@ class NavigationTest {
         compose.onNodeWithText(text(R.string.article_start)).performClick()
         compose.onNodeWithText(text(R.string.browser_unsupported)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.dismiss)).performClick()
-        compose.onNodeWithTag("home-paste").performClick()
+        compose.onNodeWithTag("home-input").performClick()
         compose.onNodeWithTag("manual-reading-text").performTextInput("月光越过窗台，落在地板上。".repeat(5))
         compose.onNodeWithText(text(R.string.article_start)).performClick()
-        compose.onNodeWithTag("tab-player").assertIsSelected()
+        compose.onNodeWithTag("player-cover").assertIsDisplayed()
+        compose.onNodeWithTag("tab-home").assertDoesNotExist()
         compose.waitUntil(timeoutMillis = 15_000) { compose.activity.reading.resume.value != null }
-        compose.onNodeWithTag("tab-home").performClick()
+        compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
+        compose.onNodeWithTag("mini-player").assertIsDisplayed()
         compose.onNodeWithTag("home-recent").assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.bookmarks_resume)).performClick()
-        compose.onNodeWithTag("tab-player").assertIsSelected()
+        compose.onNodeWithContentDescription(text(R.string.bookmarks_resume)).performScrollTo().performClick()
+        compose.onNodeWithTag("player-cover").assertIsDisplayed()
+        compose.onNodeWithTag("tab-home").assertDoesNotExist()
         compose.runOnIdle { compose.activity.reading.pause() }
     }
 

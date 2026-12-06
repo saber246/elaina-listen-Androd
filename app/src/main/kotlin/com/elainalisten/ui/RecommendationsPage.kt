@@ -14,7 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Card
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +48,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 internal class RecommendationViewState {
+    var searched by mutableStateOf(false)
     var running by mutableStateOf(false)
     var batches by mutableStateOf(emptyMap<Int, List<Recommendation>>())
     var notices by mutableStateOf(emptySet<RecommendationNotice>())
@@ -141,6 +142,7 @@ internal fun RecommendationsPage(
     }
 
     fun start() {
+        state.searched = true
         if (!hasBookmarks || state.running || backfilling) return
         state.running = true
         state.batches = emptyMap()
@@ -206,7 +208,11 @@ internal fun RecommendationsPage(
                 Text(if (origin == null || issue.notice == RecommendationNotice.SignIn) message
                     else stringResource(R.string.recommend_source_notice, stringResource(origin.label()), message))
             }
-            if (state.report.sources.isNotEmpty()) RecommendationDiagnostics(state.report)
+            if (state.report.sources.isNotEmpty()) {
+                var details by remember { mutableStateOf(false) }
+                TextButton(onClick = { details = !details }) { Text(stringResource(R.string.recommend_details)) }
+                if (details) RecommendationDiagnostics(state.report)
+            }
         }
         if (pendingPixivTags > 0 || backfilling || backfillNotice != null) item(key = "pixiv-tags") {
             Text(stringResource(if (backfilling) R.string.pixiv_tags_backfilling else R.string.pixiv_tags_pending,
@@ -239,7 +245,7 @@ internal fun RecommendationsPage(
                 Text(stringResource(headings[index - 1]), style = MaterialTheme.typography.titleMedium)
             }
             items(visible, key = Recommendation::workKey) { result ->
-                OutlinedCard(onClick = { onOpen(result.url) }) {
+                Card(onClick = { onOpen(result.url) }, colors = filledCardColors()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(result.title, style = MaterialTheme.typography.titleMedium)
                         Text(stringResource(when {

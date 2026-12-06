@@ -29,22 +29,17 @@ class RecommendationsTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun recommendationsHaveTheirOwnTab() {
-        compose.onNodeWithTag("tab-recommendations").performClick()
+    fun recommendationsOpenFromHome() {
+        compose.onNodeWithTag("home-recommendations").performScrollTo().performClick()
         compose.onNodeWithText(text(R.string.recommend_search)).assertIsDisplayed()
         compose.onNodeWithText(compose.activity.getString(R.string.interest_title)).assertIsDisplayed()
     }
 
     @Test
-    fun canOpenRecommendationsDirectlyFromHomeOrBookmarks() {
-        compose.onNodeWithTag("home-recommendations").performScrollTo().performClick()
-        compose.onNodeWithText(text(R.string.recommend_search)).assertIsDisplayed()
-        compose.onNodeWithTag("tab-home").performClick()
-        compose.onNodeWithTag("home-bookmarks").performClick()
-        compose.onNodeWithTag("bookmark-recommendations").performClick()
-        compose.onNodeWithText(text(R.string.recommend_search)).assertIsDisplayed()
-        compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
+    fun bookmarksNoLongerRepeatTheRecommendationEntry() {
+        compose.onNodeWithTag("home-bookmarks").performScrollTo().performClick()
         compose.onNodeWithTag("bookmark-list").assertIsDisplayed()
+        compose.onNodeWithTag("bookmark-recommendations").assertDoesNotExist()
     }
 
     @Test

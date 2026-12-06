@@ -1,6 +1,7 @@
 package com.elainalisten.ui
 
 import android.text.format.Formatter
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -15,7 +16,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Card
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -79,7 +80,7 @@ internal fun ArticleDownloadDialog(
                     } else stringResource(R.string.download_seconds, result.seconds)
                     Text(stringResource(R.string.download_estimate, Formatter.formatShortFileSize(context, result.bytes),
                         duration, result.parts))
-                    Text(stringResource(R.string.download_estimate_note), style = MaterialTheme.typography.bodySmall)
+                    HelpButton(stringResource(R.string.download_estimate_note))
                 }
                 if (busy) Text(stringResource(R.string.download_busy))
             }
@@ -192,7 +193,7 @@ internal fun DownloadsPage(
         }
         series?.let { state ->
             item(key = "series-audio-progress") {
-                OutlinedCard(Modifier.fillMaxWidth().testTag("series-audio-progress")) {
+                Card(Modifier.fillMaxWidth().testTag("series-audio-progress"), colors = filledCardColors()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(state.title, style = MaterialTheme.typography.titleMedium)
                         Text(stringResource(R.string.library_series_download_progress,
@@ -200,7 +201,7 @@ internal fun DownloadsPage(
                         state.current?.let { Text(stringResource(R.string.library_series_download_current, it.number, it.title)) }
                         if (state.running) {
                             val processed = state.completed + state.skipped + state.failed.size
-                            LinearProgressIndicator(progress = { processed.toFloat() / state.total }, Modifier.fillMaxWidth())
+                            LinearProgressIndicator(progress = { processed.toFloat() / state.total }, Modifier.fillMaxWidth().height(2.dp), drawStopIndicator = {})
                             TextButton(onClick = downloads::cancelSeries) { Text(stringResource(R.string.download_cancel)) }
                         } else if (state.failed.isNotEmpty()) {
                             Text(state.failed.joinToString("、") { it.title }, maxLines = 3)
@@ -278,7 +279,8 @@ private fun DownloadDetails(
         }
         Text(stringResource(status, item.ready, item.total))
         if (item.downloading) {
-            LinearProgressIndicator(progress = { item.ready.toFloat() / item.total }, Modifier.fillMaxWidth())
+            LinearProgressIndicator(progress = { item.ready.toFloat() / item.total.coerceAtLeast(1) },
+                Modifier.fillMaxWidth().height(2.dp), drawStopIndicator = {})
         }
         item.failure?.let { failure ->
             val speech = failure.speech

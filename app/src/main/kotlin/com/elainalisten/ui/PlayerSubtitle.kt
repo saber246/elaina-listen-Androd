@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -63,33 +65,28 @@ internal fun PlayerSubtitle(text: String?, locked: Boolean, modifier: Modifier =
             color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.94f),
             contentColor = MaterialTheme.colorScheme.inverseOnSurface,
         ) {
-            Text(text, Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
-                maxLines = 5, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (locked) Icon(painterResource(R.drawable.ic_lock), stringResource(R.string.player_subtitle_locked_accessibility),
+                    Modifier.size(24.dp))
+                Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+                    maxLines = 5, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
 
 @Composable
-internal fun SubtitleSettingsDialog(
-    settings: SubtitleSettings, onEnabled: (Boolean) -> Unit, onLocked: (Boolean) -> Unit, onDismiss: () -> Unit,
+internal fun SubtitleSettingsContent(
+    settings: SubtitleSettings, onEnabled: (Boolean) -> Unit, onLocked: (Boolean) -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.player_subtitle_settings)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.player_subtitle_enabled), Modifier.weight(1f))
-                    Switch(settings.enabled, onEnabled, modifier = Modifier.testTag("subtitles-enabled"))
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.player_subtitle_locked), Modifier.weight(1f))
-                    Switch(settings.locked, onLocked, modifier = Modifier.testTag("subtitles-locked"))
-                }
-                Text(stringResource(R.string.player_subtitle_hint), style = MaterialTheme.typography.bodySmall)
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss)) } },
-    )
+    Text(stringResource(R.string.player_subtitle_settings), style = MaterialTheme.typography.titleMedium)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.player_subtitle_enabled), Modifier.weight(1f))
+        Switch(settings.enabled, onEnabled, modifier = Modifier.testTag("subtitles-enabled"))
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.player_subtitle_locked), Modifier.weight(1f))
+        Switch(settings.locked, onLocked, modifier = Modifier.testTag("subtitles-locked"))
+    }
 }

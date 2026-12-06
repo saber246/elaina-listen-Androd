@@ -11,7 +11,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Card
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -223,7 +223,7 @@ private fun VoiceCard(
     onSelect: () -> Unit,
     onPreview: () -> Unit,
 ) {
-    OutlinedCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
+    Card(modifier = Modifier.fillMaxWidth(), colors = filledCardColors()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()

@@ -14,7 +14,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Card
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,9 +48,9 @@ internal fun CoverImage(url: String?, attemptedAt: Long?, modifier: Modifier = M
             images.request(null, null).data(images.savedCover(savedSource)).build()
         }
     }
-    Surface(modifier, shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+    Surface(modifier, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(painterResource(R.drawable.ic_article), null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(painterResource(R.drawable.ic_article), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             AsyncImage(model = request, imageLoader = images.loader, contentDescription = null,
                 modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         }
@@ -70,17 +70,18 @@ internal fun LibraryCard(
     savedSource: String? = null,
     status: String? = null,
     details: @Composable () -> Unit = {},
+    progress: (@Composable () -> Unit)? = null,
     menu: @Composable () -> Unit,
 ) {
-    OutlinedCard(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth()) {
+    Card(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth(), colors = filledCardColors()) {
         Box(Modifier.fillMaxWidth()) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 10.dp, end = 48.dp, top = 10.dp, bottom = 10.dp),
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 48.dp, top = 12.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CoverImage(coverUrl, coverAttemptedAt, Modifier.size(96.dp, 128.dp).testTag("library-cover"), savedSource)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         seriesDetails?.let {
@@ -92,6 +93,7 @@ internal fun LibraryCard(
                     }
                     if (status != null) Text(status, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    progress?.invoke()
                 }
             }
             Box(Modifier.align(Alignment.TopEnd)) { menu() }
@@ -109,7 +111,7 @@ internal fun LibraryEpisodeCard(
     details: @Composable () -> Unit = {},
     menu: @Composable () -> Unit,
 ) {
-    OutlinedCard(onClick = onClick, modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp).then(modifier)) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp).then(modifier), colors = filledCardColors()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(start = 12.dp, top = 8.dp, bottom = 8.dp)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)

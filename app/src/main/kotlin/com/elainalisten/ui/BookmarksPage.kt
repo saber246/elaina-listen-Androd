@@ -1,5 +1,6 @@
 package com.elainalisten.ui
 
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -64,7 +65,6 @@ internal fun BookmarksPage(
     onQueueSeries: (PixivCatalog) -> Unit,
     onLikeSeries: (PixivCatalog) -> Unit,
     onDownloadSeries: (PixivCatalog) -> Unit,
-    onRecommendations: () -> Unit,
 ) {
     val allBookmarks by reading.bookmarks.collectAsStateWithLifecycle()
     val bookmarks = allBookmarks.filterNot(Bookmark::isWebsite)
@@ -115,7 +115,7 @@ internal fun BookmarksPage(
     }
     val lastPage = (entries.size - 1).coerceAtLeast(0) / bookmarkPageSize
     val pageIndex = page.coerceIn(0, lastPage)
-    val shownEntries = entries.drop(pageIndex * bookmarkPageSize).take(bookmarkPageSize)
+    val shownEntries = entries.take((pageIndex + 1) * bookmarkPageSize)
     LaunchedEffect(pageIndex) { page = pageIndex }
 
     fun resume(bookmark: Bookmark) {
@@ -139,11 +139,6 @@ internal fun BookmarksPage(
         contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "bookmark-recommendations") {
-            TextButton(onClick = onRecommendations, modifier = Modifier.testTag("bookmark-recommendations")) {
-                Text(stringResource(R.string.recommend_shortcut))
-            }
-        }
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -175,7 +170,12 @@ internal fun BookmarksPage(
             val empty = if (filter == null) R.string.bookmarks_empty else R.string.folder_empty
             Text(stringResource(empty))
         }
-        for (entry in shownEntries) {
+        for ((index, entry) in shownEntries.withIndex()) {
+            if (index > 0 && index % bookmarkPageSize == 0) {
+                item(key = "pagination-" + index) {
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
+                }
+            }
             val catalog = when (entry) {
                 is BookmarkListEntry.Single -> {
                     item(key = entry.bookmark.id) { card(entry.bookmark, null) }
@@ -221,11 +221,13 @@ internal fun BookmarksPage(
                 items(all, key = Bookmark::id) { episode -> card(episode, episodes[PixivNovel.novelId(episode.url)]?.second) }
             }
         }
-        if (lastPage > 0) {
+        if (pageIndex < lastPage) {
             item(key = "pagination") {
-                BookmarkPagination(pageIndex, lastPage) { nextPage ->
-                    page = nextPage
-                    list.requestScrollToItem(1)
+                androidx.compose.foundation.layout.Spacer(Modifier.testTag("bookmark-pagination").height(8.dp))
+                LaunchedEffect(pageIndex) {
+                    androidx.compose.runtime.snapshotFlow {
+                        !list.canScrollForward && list.layoutInfo.visibleItemsInfo.any { it.key == "pagination" }
+                    }.collect { atEnd -> if (atEnd) page = pageIndex + 1 }
                 }
             }
         }
@@ -293,21 +295,6 @@ private sealed interface BookmarkListEntry {
 }
 
 @Composable
-private fun BookmarkPagination(page: Int, lastPage: Int, onPage: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().testTag("bookmark-pagination"),
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { onPage(page - 1) }, enabled = page > 0) {
-            Text(stringResource(R.string.bookmarks_previous_page))
-        }
-        Text(stringResource(R.string.bookmarks_page_number, page + 1, lastPage + 1),
-            modifier = Modifier.padding(horizontal = 8.dp))
-        TextButton(onClick = { onPage(page + 1) }, enabled = page < lastPage) {
-            Text(stringResource(R.string.bookmarks_next_page))
-        }
-    }
-}
-
-@Composable
 private fun BookmarkCard(
     bookmark: Bookmark, number: Int?, queued: Boolean, liked: Boolean, progress: WorkProgress?, onResume: () -> Unit,
     onMove: () -> Unit, onRename: () -> Unit, onQueue: () -> Unit, onRemove: () -> Unit,
@@ -331,7 +318,7 @@ private fun BookmarkCard(
     }
     if (number == null) {
         LibraryCard(title, count, bookmark.coverUrl, bookmark.coverAttemptedAt, onClick = onResume,
-            modifier = card, savedSource = bookmark.url, status = listeningStatus(progress), menu = menu)
+            modifier = card, savedSource = bookmark.url, status = listeningStatus(progress), progress = { BookmarkProgress(bookmark) }, menu = menu)
     } else {
         LibraryEpisodeCard(title, count, onResume, card,
             details = { Text(listeningStatus(progress), style = MaterialTheme.typography.bodySmall) }, menu = menu)

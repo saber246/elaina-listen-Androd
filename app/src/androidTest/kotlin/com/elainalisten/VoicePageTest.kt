@@ -55,8 +55,9 @@ class VoicePageTest {
     }
 
     private fun openVoices() {
+        compose.onNodeWithTag("tab-my").performClick()
         compose.onNodeWithContentDescription(text(R.string.nav_settings)).performClick()
-        compose.onNodeWithText(text(R.string.nav_voices)).performClick()
+        compose.onNodeWithText(text(R.string.nav_voices)).performScrollTo().performClick()
     }
 
     private fun preview(label: Int) {

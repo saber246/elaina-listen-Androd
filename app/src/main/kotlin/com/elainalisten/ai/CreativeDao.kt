@@ -18,6 +18,9 @@ internal data class CreativeProject(
 
 @Dao
 internal interface CreativeDao {
+    @Query("DELETE FROM creative_projects WHERE id = :id")
+    suspend fun delete(id: String)
+
     @Query("SELECT * FROM creative_projects ORDER BY updatedAt DESC, id")
     fun projects(): Flow<List<CreativeProject>>
 

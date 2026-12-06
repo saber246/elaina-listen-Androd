@@ -12,7 +12,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Card
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -200,9 +200,9 @@ internal fun AzurePage(
                 Text(stringResource(R.string.azure_test_connection))
             }
         }
-        Text(stringResource(R.string.azure_test_hint), style = MaterialTheme.typography.bodySmall)
+        HelpButton(stringResource(R.string.azure_test_hint))
         status?.takeUnless { it == R.string.azure_offline_selected }?.let { Text(stringResource(it)) }
-        OutlinedCard(Modifier.fillMaxWidth()) {
+        Card(Modifier.fillMaxWidth(), colors = filledCardColors()) {
             Column(Modifier.padding(12.dp)) {
                 TextButton(onClick = { helpExpanded = !helpExpanded }) {
                     Text(stringResource(if (helpExpanded) R.string.azure_hide_key_help else R.string.azure_key_help))
@@ -230,9 +230,9 @@ private fun AzureStatusCard(
 ) {
     val colors = MaterialTheme.colorScheme
     val failed = result?.reason != null && !testing
-    OutlinedCard(
+    Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.outlinedCardColors(containerColor = if (failed) colors.errorContainer else colors.surface),
+        colors = CardDefaults.cardColors(containerColor = if (failed) colors.errorContainer else colors.surfaceContainer),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val title = when {
@@ -269,7 +269,7 @@ private fun AzureFailureCard(result: AzureConnectionResult, canRetry: Boolean, o
         in 500..599 -> R.string.azure_test_service_unavailable
         else -> result.reason?.message ?: R.string.azure_network
     }
-    OutlinedCard(Modifier.fillMaxWidth()) {
+    Card(Modifier.fillMaxWidth(), colors = filledCardColors()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.azure_test_failure_reason), style = MaterialTheme.typography.titleMedium)
             result.httpStatus?.let { code ->

@@ -78,8 +78,9 @@ class MatchaNativeTest {
         val preferences = VoicePreferences(app)
         val previous = preferences.defaultVoice
         try {
+            compose.onNodeWithTag("tab-my").performClick()
             compose.onNodeWithContentDescription(text(R.string.nav_settings)).performClick()
-            compose.onNodeWithText(text(R.string.nav_voices)).performClick()
+            compose.onNodeWithText(text(R.string.nav_voices)).performScrollTo().performClick()
             compose.onNodeWithTag("default-${Voice.Matcha.id}").performScrollTo().performClick()
             compose.onNodeWithText(text(R.string.matcha_voice)).assertIsDisplayed()
             compose.onNodeWithText(app.getString(R.string.voice_preview, text(R.string.matcha_voice)))
@@ -90,7 +91,7 @@ class MatchaNativeTest {
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
                 .sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
-            compose.onNodeWithTag("home-paste").performClick()
+            compose.onNodeWithTag("home-input").performClick()
             compose.onNodeWithTag("manual-reading-text").performTextInput("春天走过山谷，清澈的溪水绕过小村。")
             compose.onNodeWithText(text(R.string.article_start)).performClick()
             compose.waitUntil(timeoutMillis = 90_000) {

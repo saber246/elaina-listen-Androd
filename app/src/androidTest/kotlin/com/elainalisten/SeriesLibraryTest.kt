@@ -126,7 +126,7 @@ class SeriesLibraryTest {
             </script>
         """.trimIndent()
         try {
-            compose.onNodeWithText(text(R.string.home_browse_action)).performScrollTo().performClick()
+            compose.onNodeWithTag("tab-browser").performClick()
             compose.runOnIdle { app.browser.view().loadDataWithBaseURL(seriesUrl, fixture, "text/html", "UTF-8", seriesUrl) }
             compose.waitUntil(timeoutMillis = 15_000) { reader.catalogs.value[seriesId]?.entries?.size == 3 }
             appCall {
@@ -193,7 +193,7 @@ class SeriesLibraryTest {
             </script><article>$title</article>
         """.trimIndent()
         try {
-            compose.onNodeWithText(text(R.string.home_browse_action)).performScrollTo().performClick()
+            compose.onNodeWithTag("tab-browser").performClick()
             compose.runOnIdle { app.browser.view().loadDataWithBaseURL(url, fixture, "text/html", "UTF-8", url) }
             awaitText(R.string.bookmarks_save_series)
             compose.waitUntil(timeoutMillis = 15_000) { reader.catalogs.value[series]?.entries?.size == 3 }
@@ -273,8 +273,8 @@ class SeriesLibraryTest {
             compose.onNodeWithTag("article-actions").assertDoesNotExist()
             paragraph.performTouchInput { click(center) }
             compose.onNodeWithTag("article-actions").assertIsDisplayed()
-            compose.onNodeWithText(text(R.string.queue_item_added)).assertIsEnabled()
-            compose.onNodeWithText(text(R.string.bookmarks_saved)).assertIsEnabled()
+            compose.onNodeWithContentDescription(text(R.string.queue_item_added)).assertIsEnabled()
+            compose.onNodeWithContentDescription(text(R.string.bookmarks_saved)).assertIsEnabled()
             compose.onNodeWithText(text(R.string.queue_series_added)).assertDoesNotExist()
             compose.onNodeWithText(text(R.string.bookmarks_series_added)).assertDoesNotExist()
             assertEquals(beforeTap, paragraph.getUnclippedBoundsInRoot())
@@ -347,15 +347,11 @@ class SeriesLibraryTest {
             val third = compose.onNodeWithText("分页测试单篇 3").getUnclippedBoundsInRoot()
             assertTrue(first.top < second.top && second.top < third.top)
 
-            fun pagination(label: String) = compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag("bookmark-pagination")))
-            list.performScrollToNode(hasTestTag("bookmark-pagination"))
-            pagination("1 / 2").assertIsDisplayed()
-            pagination(text(R.string.bookmarks_previous_page)).assertIsNotEnabled()
-            pagination(text(R.string.bookmarks_next_page)).performClick()
+            list.performScrollToIndex(11)
+            list.performScrollToNode(hasText("分页测试单篇 11"))
             compose.onNodeWithText("分页测试单篇 11").assertIsDisplayed()
-            compose.onNodeWithText("分页测试系列 2").assertDoesNotExist()
-            pagination("2 / 2").assertIsDisplayed()
-            pagination(text(R.string.bookmarks_next_page)).assertIsNotEnabled()
+            list.performScrollToNode(hasText("分页测试系列 2"))
+            compose.onNodeWithText("分页测试系列 2").assertIsDisplayed()
         } finally {
             appCall { books.forEach { reader.removeBookmark(it.id) } }
             database.close()

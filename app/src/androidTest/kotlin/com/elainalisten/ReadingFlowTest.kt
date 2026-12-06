@@ -40,7 +40,7 @@ class ReadingFlowTest {
             <h2>第二章 回家</h2><p>天黑以后，她回到家里，把故事讲给家人听。</p>
             </article></body></html>
         """.trimIndent()
-        compose.onNodeWithText(text(R.string.home_browse_action)).performClick()
+        compose.onNodeWithTag("tab-browser").performClick()
         compose.onNodeWithTag("browser-address").assertIsDisplayed()
         val activity = compose.activity
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
@@ -58,7 +58,7 @@ class ReadingFlowTest {
         val reader = activity.reading
         awaitState { it.article?.title == "河边故事" && it.paragraphIndex == 1 }
         awaitState { it.playing && it.readyDurationMs > 1_000 }
-        compose.onNodeWithText(text(R.string.read_original)).performClick()
+        compose.onNodeWithTag("player-original").performScrollTo().performClick()
         compose.onNodeWithText(paragraph).assertIsDisplayed()
         assertTrue(reader.state.value.playRequested)
         compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
@@ -69,31 +69,29 @@ class ReadingFlowTest {
         val progress = compose.onNodeWithTag("player-progress")
         progress.performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
         awaitState { it.positionMs < 500 }
-        compose.onNodeWithText(text(R.string.player_forward_10)).performClick()
-        awaitState { it.positionMs in 9_500..10_500 }
-        compose.onNodeWithText(text(R.string.player_rewind_10)).performClick()
-        awaitState { it.positionMs < 500 }
-        compose.onNodeWithText(text(R.string.player_forward_30)).performScrollTo().performClick()
+        compose.onNodeWithContentDescription(text(R.string.player_forward_30)).performScrollTo().performClick()
         awaitState { it.positionMs >= minOf(29_500, it.readyDurationMs - 500) }
-        compose.onNodeWithText(text(R.string.player_rewind_30)).performScrollTo().performClick()
+        compose.onNodeWithContentDescription(text(R.string.player_rewind_30)).performScrollTo().performClick()
         awaitState { it.positionMs < 500 }
         progress.performSemanticsAction(SemanticsActions.SetProgress) { it(0.45f) }
         awaitState { it.positionMs in (it.readyDurationMs * 40 / 100)..(it.readyDurationMs * 50 / 100) }
 
+        compose.onNodeWithContentDescription(text(R.string.player_speed_action)).performScrollTo().performClick()
         val speed = compose.onNodeWithTag("player-speed")
         speed.performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(0.8f) }
         assertEquals(0.8f, reader.state.value.speed, 0.01f)
         speed.performSemanticsAction(SemanticsActions.SetProgress) { it(2.5f) }
         assertEquals(2.5f, reader.state.value.speed, 0.01f)
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         compose.onNodeWithTag("player-toggle").performClick()
         awaitState { it.playing }
         compose.onNodeWithTag("player-toggle").performClick()
 
-        val chapter = activity.getString(R.string.player_chapter_label, 1, "第一章 清晨")
-        compose.onNodeWithText(chapter).performScrollTo().performClick()
+        compose.onNodeWithTag("player-chapters").performScrollTo().performClick()
         compose.onNodeWithTag("chapter-picker-1").performClick()
         awaitState { it.chapterIndex == 1 && it.readyDurationMs > 0 && it.playing }
         val other = if (reader.state.value.voice == Voice.AzureXiaoxiao) Voice.AzureYunxi else Voice.AzureXiaoxiao
+        compose.onNodeWithContentDescription(text(R.string.player_voice)).performScrollTo().performClick()
         compose.onNodeWithTag("player-voice-${other.id}").performScrollTo().performClick()
         awaitState { it.voice == other && !it.generating && it.readyDurationMs > 0 }
         assertNull(reader.state.value.problem)
@@ -101,7 +99,7 @@ class ReadingFlowTest {
 
     @Test
     fun pastedTextReachesTheRealPlayer() {
-        compose.onNodeWithText(text(R.string.home_browse_action)).performClick()
+        compose.onNodeWithTag("tab-browser").performClick()
         compose.onNodeWithText(text(R.string.browser_paste)).performClick()
         compose.onNodeWithText(text(R.string.browser_paste_label)).assertIsDisplayed()
         compose.onNodeWithTag("manual-reading-text").performTextInput("山间有清凉的溪水，一只小鸟正在唱歌。")

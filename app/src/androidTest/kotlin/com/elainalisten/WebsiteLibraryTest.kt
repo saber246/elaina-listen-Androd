@@ -45,7 +45,7 @@ class WebsiteLibraryTest {
         runBlocking { assertTrue(reading.saveWebsite(url, title)) }
         try {
             compose.runOnIdle { app.browser.showHome() }
-            compose.onNodeWithText(text(R.string.home_browse_action)).performScrollTo().performClick()
+            compose.onNodeWithTag("tab-browser").performClick()
             compose.onNodeWithText(text(R.string.website_search)).performTextInput(title)
             val card = compose.onNodeWithTag("site-$id")
             card.assertIsDisplayed().performTouchInput { longClick() }
@@ -71,7 +71,7 @@ class WebsiteLibraryTest {
         val article = checkNotNull(com.elainalisten.article.ArticleExtractor.fromText("窗外的雨落在屋檐上。", "听书收藏测试", url))
         val articleId = runBlocking { reading.putBookmark(article) }
         try {
-            compose.onNodeWithText(text(R.string.home_browse_action)).performScrollTo().performClick()
+            compose.onNodeWithTag("tab-browser").performClick()
             compose.onNodeWithContentDescription(text(R.string.browser_home)).performClick()
             compose.onNodeWithTag("browser-save-website").performClick()
             compose.onNodeWithText(text(R.string.website_no_url)).assertIsDisplayed()
@@ -119,7 +119,7 @@ class WebsiteLibraryTest {
     @Test
     fun tabsKeepSeparateAddressesAndEnforceLimit() {
         val app = compose.activity.application as ElainaApplication
-        compose.onNodeWithText(text(R.string.home_browse_action)).performScrollTo().performClick()
+        compose.onNodeWithTag("tab-browser").performClick()
         compose.onNode(hasText(text(R.string.nav_browser)) and hasAnyAncestor(hasTestTag("browser-top-bar")),
             useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("browser-tab-count", useUnmergedTree = true).assertTextEquals(app.tabs.items.size.toString())

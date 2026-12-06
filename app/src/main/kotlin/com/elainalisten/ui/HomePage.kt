@@ -1,30 +1,13 @@
 package com.elainalisten.ui
 
-import android.net.Uri
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -42,47 +25,85 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun HomePage(
     bookmarkCount: Int,
-    seriesCount: Int,
-    pendingQueueCount: Int,
+    queueCount: Int,
+    downloadCount: Int,
+    favoriteCount: Int,
     recent: Bookmark?,
+    recentItems: List<Bookmark>,
+    recommendationState: RecommendationViewState,
     onBookmarks: () -> Unit,
     onQueue: () -> Unit,
     onDownloads: () -> Unit,
     onFavorites: () -> Unit,
     onRecommendations: () -> Unit,
+    focusRecommendations: Boolean,
+    onRecommendationsFocused: () -> Unit,
+    onInput: () -> Unit,
+    onRecent: (Bookmark) -> Unit,
     onResume: () -> Unit,
-    onOpenBrowser: () -> Unit,
-    onPaste: () -> Unit,
 ) {
+    val recommendationCard = remember { BringIntoViewRequester() }
+    LaunchedEffect(focusRecommendations) {
+        if (focusRecommendations) {
+            withFrameNanos { }
+            recommendationCard.bringIntoView()
+            onRecommendationsFocused()
+        }
+    }
     PageColumn {
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            HomeShortcut(R.drawable.ic_bookmark, stringResource(R.string.nav_bookmarks),
-                stringResource(R.string.home_bookmark_count, bookmarkCount, seriesCount),
-                Modifier.weight(1f).fillMaxHeight().testTag("home-bookmarks"), onBookmarks)
-            HomeShortcut(R.drawable.ic_queue, stringResource(R.string.nav_queue),
-                stringResource(R.string.home_queue_count, pendingQueueCount),
-                Modifier.weight(1f).fillMaxHeight().testTag("home-queue"), onQueue)
+        HomeInputButton(onInput)
+        Text(stringResource(R.string.home_continue), style = MaterialTheme.typography.titleMedium)
+        Card(Modifier.fillMaxWidth().testTag("home-recent"), shape = MaterialTheme.shapes.large,
+            colors = filledCardColors()) {
+            if (recent == null) {
+                Text(stringResource(R.string.home_no_recent), Modifier.padding(16.dp))
+            } else {
+                Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    CoverImage(recent.coverUrl, recent.coverAttemptedAt, Modifier.size(96.dp, 128.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(recent.displayName ?: recent.title, style = MaterialTheme.typography.titleLarge,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        BookmarkProgress(recent)
+                        FilledIconButton(onClick = onResume, modifier = Modifier.align(Alignment.End)) {
+                            Icon(painterResource(R.drawable.ic_play), stringResource(R.string.bookmarks_resume))
+                        }
+                    }
+                }
+            }
         }
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            HomeShortcut(R.drawable.ic_download, stringResource(R.string.nav_downloads), null,
-                Modifier.weight(1f).fillMaxHeight().testTag("home-downloads"), onDownloads)
-            HomeShortcut(R.drawable.ic_heart, stringResource(R.string.home_favorites), null,
-                Modifier.weight(1f).fillMaxHeight().testTag("home-favorites"), onFavorites)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+            HomeShortcut(Destination.Bookmarks.icon, R.string.nav_bookmarks, bookmarkCount, "home-bookmarks", onBookmarks)
+            HomeShortcut(Destination.Queue.icon, R.string.nav_queue, queueCount, "home-queue", onQueue)
+            HomeShortcut(Destination.Downloads.icon, R.string.home_downloads, downloadCount, "home-downloads", onDownloads)
+            HomeShortcut(Destination.Favorites.icon, R.string.home_favorites, favoriteCount, "home-favorites", onFavorites)
         }
-        TextButton(onClick = onRecommendations, modifier = Modifier.testTag("home-recommendations")) {
-            Text(stringResource(R.string.recommend_shortcut))
+        Card(onClick = onRecommendations, modifier = Modifier.fillMaxWidth().bringIntoViewRequester(recommendationCard).testTag("home-recommendations"),
+            colors = filledCardColors()) {
+            Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_star), null)
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.recommend_shortcut), style = MaterialTheme.typography.titleMedium)
+                    val count = recommendationState.batches.values.sumOf { it.size }
+                    Text(when {
+                        recommendationState.running -> stringResource(R.string.recommend_running, recommendationState.batches.size + 1)
+                        recommendationState.searched -> stringResource(R.string.home_recommend_count, count)
+                        else -> stringResource(R.string.home_recommend_idle)
+                    }, style = MaterialTheme.typography.bodySmall)
+                }
+                Icon(painterResource(R.drawable.ic_chevron), null)
+            }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.home_continue), style = MaterialTheme.typography.titleMedium)
-            RecentReadingCard(recent, onResume)
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.home_quick_start), style = MaterialTheme.typography.titleMedium)
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                HomeShortcut(R.drawable.ic_browser, stringResource(R.string.home_browse_action), null,
-                    Modifier.weight(1f).fillMaxHeight(), onOpenBrowser)
-                HomeShortcut(R.drawable.ic_article, stringResource(R.string.browser_paste), null,
-                    Modifier.weight(1f).fillMaxHeight().testTag("home-paste"), onPaste)
+        val history = listOfNotNull(recent) + recentItems
+        if (history.isNotEmpty()) {
+            Text(stringResource(R.string.home_recent), style = MaterialTheme.typography.titleMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(history, key = { it.id }) { book ->
+                    ShelfCard(book, Modifier.width(112.dp)) {
+                        if (book.id == recent?.id) onResume() else onRecent(book)
+                    }
+                }
             }
         }
     }
@@ -90,75 +111,50 @@ internal fun HomePage(
 
 @Composable
 internal fun HomeInputButton(onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    OutlinedCard(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag("home-input"),
-        shape = RoundedCornerShape(16.dp), colors = CardDefaults.outlinedCardColors(containerColor = colors.surface)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(R.drawable.ic_witch_hat), null, Modifier.size(20.dp), tint = colors.primary)
-            Text(stringResource(R.string.home_input), color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag("home-input"), colors = filledCardColors()) {
+        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_browser), null)
+            Text(stringResource(R.string.home_input), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HomeShortcut(icon: Int, title: String, detail: String?, modifier: Modifier, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    OutlinedCard(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.outlinedCardColors(containerColor = colors.surface)) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Surface(shape = RoundedCornerShape(10.dp), color = colors.primaryContainer, contentColor = colors.primary) {
-                Icon(painterResource(icon), null, Modifier.padding(8.dp).size(18.dp))
+private fun HomeShortcut(icon: Int, title: Int, count: Int, tag: String, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        BadgedBox(badge = { if (count > 0) Badge { Text(count.toString()) } }) {
+            Surface(onClick, Modifier.size(48.dp).testTag(tag), shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(painterResource(icon), stringResource(title), Modifier.size(24.dp))
+                }
             }
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
         }
+        Text(stringResource(title), style = MaterialTheme.typography.labelMedium)
     }
 }
 
 @Composable
-private fun RecentReadingCard(recent: Bookmark?, onResume: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val durations by produceState(emptyList<Long>(), recent?.article) {
+internal fun BookmarkProgress(book: Bookmark) {
+    val durations by produceState(emptyList<Long>(), book.article) {
         value = withContext(Dispatchers.Default) {
-            recent?.let { bookmark ->
-                runCatching { bookmark.readArticle().chapters.map { it.paragraphs.sumOf(SpeechText::estimateMs) } }
-                    .getOrDefault(emptyList())
-            }.orEmpty()
+            runCatching { book.readArticle().chapters.map { it.paragraphs.sumOf(SpeechText::estimateMs) } }
+                .getOrDefault(emptyList())
         }
     }
-    OutlinedCard(Modifier.fillMaxWidth().testTag("home-recent"), shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.outlinedCardColors(containerColor = colors.surface)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (recent == null) {
-                Text(stringResource(R.string.home_no_recent), color = colors.onSurfaceVariant)
-            } else {
-                Text(recent.displayName ?: recent.title, style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val domain = recent.url?.let { Uri.parse(it).host?.removePrefix("www.") }
-                    ?: stringResource(R.string.bookmark_local)
-                Text(domain, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                val total = durations.sum()
-                val progress = when {
-                    recent.completed -> 1f
-                    total <= 0 -> 0f
-                    else -> {
-                        val chapter = recent.chapter.coerceIn(durations.indices)
-                        val elapsed = durations.take(chapter).sum() + recent.positionMs.coerceIn(0, durations[chapter])
-                        (elapsed.toDouble() / total).toFloat().coerceIn(0f, 1f)
-                    }
-                }
-                BoxWithConstraints(Modifier.fillMaxWidth().height(16.dp), contentAlignment = Alignment.CenterStart) {
-                    LinearProgressIndicator(progress = { progress }, Modifier.fillMaxWidth().height(4.dp),
-                        trackColor = colors.primaryContainer, drawStopIndicator = {})
-                    Icon(painterResource(R.drawable.ic_star), null,
-                        Modifier.offset(x = (maxWidth - 16.dp).coerceAtLeast(0.dp) * progress).size(16.dp), tint = themeGold)
-                }
-                Button(onClick = onResume, modifier = Modifier.align(Alignment.End)) {
-                    Text(stringResource(R.string.bookmarks_resume))
-                }
-            }
+    val total = durations.sum()
+    val fraction = when {
+        book.completed -> 1f
+        total <= 0 -> 0f
+        else -> {
+            val chapter = book.chapter.coerceIn(durations.indices)
+            val elapsed = durations.take(chapter).sum() + book.positionMs.coerceIn(0, durations[chapter])
+            (elapsed.toDouble() / total).toFloat().coerceIn(0f, 1f)
         }
     }
+    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(2.dp),
+        color = themeGold, drawStopIndicator = {})
 }

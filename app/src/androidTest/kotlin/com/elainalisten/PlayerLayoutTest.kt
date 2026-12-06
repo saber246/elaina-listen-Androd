@@ -3,6 +3,7 @@ package com.elainalisten
 import android.graphics.Bitmap
 import android.content.res.Configuration
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -48,23 +49,19 @@ class PlayerLayoutTest {
             audioReady.await()
             SpeechAudio(FloatArray(24_000), 24_000)
         }
-        fun action(resource: Int) = compose.onNodeWithText(compose.activity.getString(resource))
+        fun action(resource: Int) = compose.onNodeWithContentDescription(compose.activity.getString(resource))
         try {
             compose.runOnIdle { reading.playArticle(article, voice = Voice.AzureXiaoxiao) }
-            compose.onNodeWithTag("tab-player").performClick()
+            compose.onNodeWithTag("mini-player").performClick()
             val progress = compose.onNodeWithTag("player-progress")
-            progress.assertIsNotEnabled()
-            compose.onNode(hasText(compose.activity.getString(R.string.player_seek_preparing_hint)) and
-                hasAnyAncestor(hasTestTag("player-dock"))).assertIsDisplayed()
-            action(R.string.player_forward_10).assertIsNotEnabled()
-            action(R.string.player_rewind_10).assertIsNotEnabled()
+            progress.performScrollTo().assertIsNotEnabled()
             action(R.string.player_forward_30).performScrollTo().assertIsNotEnabled()
             action(R.string.player_rewind_30).assertIsNotEnabled()
 
             action(R.string.bookmarks_save).performScrollTo().performClick()
             compose.waitUntil(timeoutMillis = 10_000) { reading.bookmarks.value.any { it.id == id } }
             action(R.string.bookmarks_saved).assertIsEnabled().performClick()
-            action(R.string.dismiss).performClick()
+            compose.onNodeWithText(compose.activity.getString(R.string.dismiss)).performClick()
             action(R.string.bookmarks_saved).performClick()
             compose.onNode(hasText(compose.activity.getString(R.string.bookmarks_remove)) and hasClickAction()).performClick()
             compose.waitUntil(timeoutMillis = 10_000) { reading.bookmarks.value.none { it.id == id } }
@@ -77,8 +74,6 @@ class PlayerLayoutTest {
             audioReady.complete(Unit)
             compose.waitUntil(timeoutMillis = 15_000) { reading.state.value.readyDurationMs > 0 }
             progress.assertIsEnabled()
-            action(R.string.player_forward_10).assertIsEnabled()
-            action(R.string.player_rewind_10).assertIsEnabled()
             action(R.string.player_forward_30).performScrollTo().assertIsEnabled()
             action(R.string.player_rewind_30).assertIsEnabled()
         } finally {
@@ -105,35 +100,19 @@ class PlayerLayoutTest {
                 reading.playArticle(sample, voice = Voice.AzureXiaoxiao)
                 reading.pause()
             }
-            compose.onNodeWithTag("tab-player").performClick()
+            compose.onNodeWithTag("mini-player").performClick()
             val toggle = compose.onNodeWithTag("player-toggle")
-            val dock = compose.onNodeWithTag("player-dock")
             val seek = compose.onNodeWithTag("player-progress")
-            val landscape = compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-            val cover = compose.onNodeWithTag("player-cover").getUnclippedBoundsInRoot()
-            assertEquals(if (landscape) 64f else 180f, (cover.right - cover.left).value, 1f)
-            assertEquals(if (landscape) 86f else 240f, (cover.bottom - cover.top).value, 1f)
-            toggle.assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
-            seek.assertIsDisplayed()
-
-            val arguments = InstrumentationRegistry.getArguments()
-            val compactHeight = arguments.getString("shortPlayer") == "true"
-            if (!compactHeight) {
-                val pinned = dock.getUnclippedBoundsInRoot()
-                val navigation = compose.onNodeWithTag("tab-player").getUnclippedBoundsInRoot()
-                assertTrue(pinned.bottom <= navigation.top)
-                compose.onNodeWithTag("player-speed").performScrollTo().assertIsDisplayed()
-                assertEquals(pinned, dock.getUnclippedBoundsInRoot())
-                toggle.assertIsDisplayed()
-            } else {
-                compose.onNodeWithTag("player-speed").performScrollTo().assertIsDisplayed()
-                toggle.performScrollTo().assertIsDisplayed()
-            }
-
+            compose.onNodeWithTag("tab-home").assertDoesNotExist()
+            compose.onNodeWithTag("mini-player").assertDoesNotExist()
+            compose.onNodeWithTag("player-cover").assertIsDisplayed()
+            toggle.performScrollTo().assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            seek.performScrollTo().assertIsDisplayed()
             compose.onNodeWithTag("player-original").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText(compose.activity.getString(R.string.sleep_start)).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText(compose.activity.getString(R.string.queue_add)).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithTag("player-original").performScrollTo()
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.sleep_title))
+                .performScrollTo().performClick()
+            compose.onNodeWithText(compose.activity.getString(R.string.sleep_start)).assertIsDisplayed()
+            val arguments = InstrumentationRegistry.getArguments()
             if (arguments.getString("capturePlayer") == "true") {
                 compose.waitUntil(timeoutMillis = 15_000) { !reading.state.value.generating }
                 compose.runOnIdle { reading.seekTo(42_000L) }

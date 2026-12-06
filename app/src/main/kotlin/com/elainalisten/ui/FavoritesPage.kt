@@ -23,20 +23,16 @@ internal fun FavoritesPage(
     onOpenOriginal: (Bookmark) -> Unit,
     onUnlike: (Bookmark) -> Unit,
     onDownload: (Bookmark) -> Unit = {},
-    onRecommendations: (() -> Unit)? = null,
 ) {
     LazyColumn(Modifier.fillMaxSize().testTag("favorites-list"), contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (onRecommendations != null) item(key = "favorite-recommendations") {
-            androidx.compose.material3.TextButton(onClick = onRecommendations,
-                modifier = Modifier.testTag("favorite-recommendations")) { Text(stringResource(R.string.recommend_shortcut)) }
-        }
         if (favorites.isEmpty()) item { Text(stringResource(R.string.favorites_empty)) }
         items(favorites, key = Bookmark::id) { bookmark ->
             LibraryCard(bookmark.displayName ?: bookmark.title, bookmark.characterCount?.toLong(),
                 bookmark.coverUrl, bookmark.coverAttemptedAt, onClick = { onResume(bookmark) },
                 modifier = Modifier.testTag("favorite-card-${bookmark.id}"), savedSource = bookmark.url,
-                status = listeningStatus(progress[Bookmark.workKey(bookmark.id, bookmark.url)])) {
+                status = listeningStatus(progress[Bookmark.workKey(bookmark.id, bookmark.url)]),
+                progress = { BookmarkProgress(bookmark) }) {
                 LibraryCardMenu("favorite-actions-${bookmark.id}",
                     LibraryMenuAction(R.string.library_download_audio, onClick = { onDownload(bookmark) }),
                     LibraryMenuAction(R.string.read_original, onClick = { onOpenOriginal(bookmark) }),

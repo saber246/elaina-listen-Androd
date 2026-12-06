@@ -7,6 +7,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -237,6 +238,15 @@ internal fun themedOutlinedButtonColors() = if (LocalDarkTheme.current) {
 @Composable
 internal fun ElainaTheme(colors: ColorScheme, dark: Boolean, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalDarkTheme provides dark) {
-        MaterialTheme(colorScheme = colors, content = content)
+        MaterialTheme(
+            colorScheme = colors,
+            shapes = androidx.compose.material3.Shapes(
+                extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                small = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                medium = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                large = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+            ),
+            content = content,
+        )
     }
 }

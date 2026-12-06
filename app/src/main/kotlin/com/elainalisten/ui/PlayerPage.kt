@@ -1,6 +1,18 @@
 package com.elainalisten.ui
 
 import android.content.res.Configuration
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import com.elainalisten.ui.theme.themeGold
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +39,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -65,6 +76,7 @@ import com.elainalisten.ui.theme.themedFilterChipColors
 import com.elainalisten.ui.theme.themedOutlinedButtonColors
 import kotlin.math.ceil
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PlayerPage(
     reading: ReadingViewModel,
@@ -106,7 +118,7 @@ internal fun PlayerPage(
     val cover = storedCover ?: preview?.takeIf { it.first == source }?.second
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var chaptersOpen by rememberSaveable(state.bookmarkId) { mutableStateOf(false) }
-    var subtitleSettingsOpen by rememberSaveable { mutableStateOf(false) }
+    var sheet by rememberSaveable { mutableStateOf<String?>(null) }
     val chapter = article.chapters[state.chapterIndex]
     val primary = when (state.problem) {
         ReadingProblem.NextPage, ReadingProblem.PixivSeries -> onOpenBrowser
@@ -114,66 +126,106 @@ internal fun PlayerPage(
         else -> reading::togglePlayback
     }
     val scroll = rememberScrollState()
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val unavailable = stringResource(R.string.player_seek_unavailable)
+    val muted by reading.muted.collectAsStateWithLifecycle()
+    val colors = MaterialTheme.colorScheme
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // A scrollable layout keeps controls reachable in landscape and short multi-window spaces.
-        val pinned = maxHeight >= 420.dp
-        val gutter = if (maxWidth < 360.dp) 12.dp else 20.dp
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            val content = if (pinned) Modifier.weight(1f) else Modifier.fillMaxSize()
-            Box(content.fillMaxWidth()) {
-                Column(
-                    Modifier.fillMaxSize().verticalScroll(scroll).testTag("player-details-scroll"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    if (!pinned) {
-                        PlaybackDock(state, primary, reading::seekTo, reading::seekBy, compact = true)
-                    }
-                    Column(
-                        Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = gutter, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        if (landscape) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                CoverImage(cover?.coverUrl, cover?.coverAttemptedAt, Modifier.size(64.dp, 86.dp).testTag("player-cover"))
-                                PlayerTitle(article.title, state, Modifier.weight(1f))
-                            }
-                        } else {
-                            CoverImage(cover?.coverUrl, cover?.coverAttemptedAt,
-                                Modifier.align(Alignment.CenterHorizontally).size(180.dp, 240.dp).testTag("player-cover"))
-                            PlayerTitle(article.title, state)
-                        }
-                        TextButton(onClick = { subtitleSettingsOpen = true }, modifier = Modifier.testTag("player-subtitle-settings")) {
-                            Text(stringResource(R.string.player_subtitle_settings))
-                        }
-                        if (state.azureProblem == AzureSpeechException.Reason.Credentials) {
-                            TextButton(onClick = onOpenAzure) { Text(stringResource(R.string.azure_title)) }
-                        }
-                        OriginalCard(article, onReadOriginal)
-                        EstimateCard(state)
-                        SleepTimerCard(reading)
-                        if (article.incomplete) {
-                            Text(stringResource(R.string.pixiv_partial), color = MaterialTheme.colorScheme.error)
-                        } else {
-                            val actions = libraryActions(article, work)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                listOfNotNull(actions.save, actions.queue, actions.seriesSave, actions.seriesQueue)
-                                    .forEach { LibraryActionButton(it, primary = it == actions.queue) }
+        val compact = landscape || maxHeight < 620.dp
+        val coverModifier = Modifier.size(200.dp, 267.dp)
+        CoverImage(cover?.coverUrl, cover?.coverAttemptedAt, Modifier.matchParentSize().blur(28.dp))
+        Box(Modifier.matchParentSize().background(
+            Brush.verticalGradient(listOf(colors.background.copy(alpha = 0.70f), colors.background))))
+        Column(
+            Modifier.fillMaxSize().verticalScroll(scroll).testTag("player-details-scroll")
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.widthIn(max = 600.dp).fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CoverImage(cover?.coverUrl, cover?.coverAttemptedAt, coverModifier.testTag("player-cover"))
+                if (article.incomplete) {
+                    Text(stringResource(R.string.pixiv_partial), color = colors.error)
+                } else {
+                    val actions = libraryActions(article, work)
+                    Row(horizontalArrangement = Arrangement.Center) {
+                        listOfNotNull(actions.save, actions.queue, actions.seriesSave, actions.seriesQueue).forEach { action ->
+                            IconButton(onClick = action.onClick, enabled = action.enabled) {
+                                Icon(painterResource(if (action.added) R.drawable.ic_check else action.icon),
+                                    stringResource(action.currentLabel),
+                                    tint = if (action.added) themeGold else colors.onSurfaceVariant)
                             }
                         }
-                        PlaybackOptions(state, chapter, reading, onChapters = { chaptersOpen = true })
                     }
                 }
-                if (subtitles.enabled) PlayerSubtitle(state.subtitle, subtitles.locked, Modifier.matchParentSize())
-            }
-            if (pinned) {
-                PlaybackDock(state, primary, reading::seekTo, reading::seekBy)
+                Text(article.title, style = MaterialTheme.typography.headlineSmall, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                Text(article.sourceUrl?.let { Uri.parse(it).host } ?: stringResource(R.string.bookmark_local),
+                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(R.string.player_chapter_label, state.chapterIndex + 1, chapter.title),
+                    style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (state.translationId != null) Text(stringResource(R.string.full_translation_listening))
+                PlaybackStatus(state)
+                PlaybackDock(state, primary, reading::seekTo, reading::seekBy,
+                    onUnavailable = { scope.launch { snackbar.showSnackbar(unavailable) } },
+                    onChapter = reading::selectChapter, compact = compact)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                    PlayerAction(R.drawable.ic_queue, R.string.player_chapter, Modifier.weight(1f).testTag("player-chapters")) {
+                        chaptersOpen = true
+                    }
+                    PlayerAction(R.drawable.ic_speed, R.string.player_speed_action, Modifier.weight(1f)) { sheet = "speed" }
+                    PlayerAction(R.drawable.ic_headphones, R.string.player_voice, Modifier.weight(1f)) { sheet = "voice" }
+                    PlayerAction(R.drawable.ic_subtitles, R.string.player_subtitle_settings,
+                        Modifier.weight(1f).testTag("player-subtitle-settings")) { sheet = "subtitles" }
+                    PlayerAction(R.drawable.ic_clock, R.string.sleep_title, Modifier.weight(1f)) { sheet = "timer" }
+                    PlayerAction(R.drawable.ic_article, R.string.read_original, Modifier.weight(1f).testTag("player-original"), onReadOriginal)
+                    PlayerAction(R.drawable.ic_more, R.string.player_more, Modifier.weight(1f)) { sheet = "more" }
+                }
             }
         }
+        if (subtitles.enabled) PlayerSubtitle(state.subtitle, subtitles.locked, Modifier.matchParentSize())
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
     }
-    if (subtitleSettingsOpen) {
-        SubtitleSettingsDialog(subtitles, reading::setSubtitlesEnabled, reading::setSubtitlesLocked,
-            onDismiss = { subtitleSettingsOpen = false })
+    sheet?.let { active ->
+        ModalBottomSheet(onDismissRequest = { sheet = null }) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (active) {
+                    "speed" -> {
+                        val speedDescription = stringResource(R.string.player_speed_description)
+                        Text(stringResource(R.string.player_speed, state.speed), style = MaterialTheme.typography.titleMedium)
+                        Slider(state.speed, reading::setSpeed, valueRange = 0.8f..2.5f, steps = 16,
+                            modifier = Modifier.fillMaxWidth().testTag("player-speed")
+                                .semantics { contentDescription = speedDescription })
+                    }
+                    "voice" -> {
+                        Text(stringResource(R.string.player_voice), style = MaterialTheme.typography.titleMedium)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Voice.entries.filter { state.translationId == null || it.isOffline }.forEach { voice ->
+                                FilterChip(state.voice == voice, { reading.selectVoice(voice) },
+                                    label = { Text(stringResource(voice.label)) }, colors = themedFilterChipColors(),
+                                    modifier = Modifier.testTag("player-voice-" + voice.id))
+                            }
+                        }
+                    }
+                    "subtitles" -> SubtitleSettingsContent(subtitles, reading::setSubtitlesEnabled, reading::setSubtitlesLocked)
+                    "timer" -> SleepTimerCard(reading)
+                    "more" -> {
+                        TextButton(onClick = { sheet = null; onOpenQueue() }) { Text(stringResource(R.string.nav_queue)) }
+                        TextButton(onClick = reading::toggleMuted) {
+                            Text(stringResource(if (muted) R.string.playback_unmute else R.string.playback_mute))
+                        }
+                        if (state.azureProblem == AzureSpeechException.Reason.Credentials) {
+                            TextButton(onClick = { sheet = null; onOpenAzure() }) { Text(stringResource(R.string.azure_title)) }
+                        }
+                    }
+                }
+            }
+        }
     }
     if (chaptersOpen) {
         ChapterPicker(
@@ -189,135 +241,9 @@ internal fun PlayerPage(
 }
 
 @Composable
-private fun PlayerTitle(title: String, state: ReadingState, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
-            maxLines = 3, overflow = TextOverflow.Ellipsis)
-        if (state.translationId != null) Text(stringResource(R.string.full_translation_listening))
-        PlaybackStatus(state)
-    }
-}
-
-@Composable
-private fun OriginalCard(article: ReadableArticle, onOpen: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    OutlinedCard(
-        onClick = onOpen,
-        modifier = Modifier.fillMaxWidth().testTag("player-original"),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.outlinedCardColors(containerColor = colors.surface),
-        border = BorderStroke(1.dp, colors.outlineVariant),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Surface(color = colors.surfaceContainerHigh, shape = RoundedCornerShape(14.dp)) {
-                Icon(
-                    painterResource(R.drawable.ic_article), null,
-                    Modifier.padding(10.dp).size(24.dp), tint = colors.primary,
-                )
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(stringResource(R.string.read_original), style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold)
-                Text(
-                    stringResource(if (article.sourceUrl != null) R.string.player_original_web else R.string.player_original_text),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
-            }
-            Icon(painterResource(R.drawable.ic_chevron), null, Modifier.size(20.dp), tint = colors.primary)
-        }
-    }
-}
-
-@Composable
-private fun EstimateCard(state: ReadingState) {
-    val colors = MaterialTheme.colorScheme
-    val estimated = ceil(state.estimatedTotalMs / state.speed / 1_000.0).toLong() * 1_000
-    Surface(
-        Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = colors.surfaceContainerHigh,
-        contentColor = colors.onSurface,
-    ) {
-        Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(painterResource(R.drawable.ic_clock), null, Modifier.size(20.dp), tint = colors.primary)
-            FlowRow(
-                Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(stringResource(R.string.player_estimate_label), style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.align(Alignment.CenterVertically))
-                Text(elapsed(estimated), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                    color = colors.primary, modifier = Modifier.align(Alignment.CenterVertically))
-            }
-            PlayerBadge(stringResource(
-                if (state.article?.pixivFull == true) R.string.player_estimate_novel else R.string.player_estimate_scope,
-            ))
-        }
-    }
-}
-
-@Composable
-private fun PlaybackOptions(state: ReadingState, chapter: Chapter, reading: ReadingViewModel, onChapters: () -> Unit) {
-    val muted by reading.muted.collectAsStateWithLifecycle()
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        Modifier.fillMaxWidth(),
-        color = colors.surface,
-        shape = RoundedCornerShape(20.dp),
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onChapters, colors = themedOutlinedButtonColors(),
-                modifier = Modifier.fillMaxWidth().testTag("player-chapters")) {
-                Text(stringResource(R.string.player_chapter_label, state.chapterIndex + 1, chapter.title),
-                    modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Icon(painterResource(R.drawable.ic_chevron), null, Modifier.size(18.dp))
-            }
-            Text(stringResource(R.string.player_position, state.paragraphIndex + 1),
-                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(enabled = state.readyDurationMs > 0, onClick = { reading.seekBy(-30_000) }) {
-                    Text(stringResource(R.string.player_rewind_30))
-                }
-                TextButton(enabled = state.readyDurationMs > 0, onClick = { reading.seekBy(30_000) }) {
-                    Text(stringResource(R.string.player_forward_30))
-                }
-                TextButton(onClick = reading::toggleMuted) {
-                    Text(stringResource(if (muted) R.string.playback_unmute else R.string.playback_mute))
-                }
-            }
-            SeekUnavailableHint(state)
-            HorizontalDivider(color = colors.outlineVariant)
-            val speedDescription = stringResource(R.string.player_speed_description)
-            Text(stringResource(R.string.player_speed, state.speed), style = MaterialTheme.typography.titleMedium)
-            Slider(
-                value = state.speed,
-                onValueChange = reading::setSpeed,
-                valueRange = 0.8f..2.5f,
-                steps = 16,
-                modifier = Modifier.fillMaxWidth().testTag("player-speed").semantics { contentDescription = speedDescription },
-            )
-            Text(stringResource(R.string.player_voice), style = MaterialTheme.typography.titleMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Voice.entries.filter { state.translationId == null || it.isOffline }.forEach { voice ->
-                    FilterChip(
-                        selected = state.voice == voice,
-                        onClick = { reading.selectVoice(voice) },
-                        label = { Text(stringResource(voice.label)) },
-                        colors = themedFilterChipColors(),
-                        modifier = Modifier.testTag("player-voice-${voice.id}"),
-                    )
-                }
-            }
-        }
+private fun PlayerAction(icon: Int, label: Int, modifier: Modifier, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = modifier) {
+        Icon(painterResource(icon), stringResource(label), Modifier.size(24.dp))
     }
 }
 
@@ -360,11 +286,10 @@ private fun PlaybackStatus(state: ReadingState) {
             style = MaterialTheme.typography.bodySmall)
     }
     if (state.navigationCancelled) Text(stringResource(R.string.auto_cancelled), style = MaterialTheme.typography.bodyMedium)
-    if (state.playing) Text(stringResource(R.string.player_playing), color = colors.primary,
-        style = MaterialTheme.typography.labelLarge)
     if (state.generating) {
-        Text(stringResource(R.string.player_rendering, state.readyParts, state.totalParts),
-            color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        val description = stringResource(R.string.player_rendering, state.readyParts, state.totalParts)
+        CircularProgressIndicator(Modifier.size(24.dp).semantics { contentDescription = description },
+            color = themeGold, strokeWidth = 2.dp)
     }
 }
 

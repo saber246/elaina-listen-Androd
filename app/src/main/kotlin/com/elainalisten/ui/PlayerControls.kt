@@ -25,8 +25,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Card
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -68,56 +69,43 @@ internal fun PlaybackDock(
     onPrimary: () -> Unit,
     onSeek: (Long) -> Unit,
     onSkip: (Long) -> Unit,
+    onUnavailable: () -> Unit,
+    onChapter: (Int) -> Unit,
     compact: Boolean = false,
 ) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        modifier = Modifier.fillMaxWidth().testTag("player-dock"),
-        color = colors.surface,
-        contentColor = colors.onSurface,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            HorizontalDivider(color = colors.outlineVariant)
-            Column(
-                Modifier.widthIn(max = 600.dp).fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = if (compact) 4.dp else 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                PlaybackProgress(state, onSeek)
-                SeekUnavailableHint(state)
-                val action = when (state.problem) {
-                    ReadingProblem.NextPage, ReadingProblem.PixivSeries -> R.string.home_browse_action
-                    ReadingProblem.Queue -> R.string.nav_queue
-                    ReadingProblem.Playback, ReadingProblem.Synthesis -> R.string.player_retry
-                    null -> null
+    Column(Modifier.fillMaxWidth().testTag("player-dock"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PlaybackProgress(state, onSeek, onUnavailable)
+        val action = when (state.problem) {
+            ReadingProblem.NextPage, ReadingProblem.PixivSeries -> R.string.home_browse_action
+            ReadingProblem.Queue -> R.string.nav_queue
+            ReadingProblem.Playback, ReadingProblem.Synthesis -> R.string.player_retry
+            null -> if (state.playRequested) R.string.player_pause else R.string.player_play
+        }
+        val count = state.article?.chapters?.size ?: 0
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { onChapter(state.chapterIndex - 1) },
+                enabled = state.chapterIndex > 0 && state.translationChapter == null) {
+                Icon(painterResource(R.drawable.ic_skip_next), stringResource(R.string.player_previous_chapter),
+                    Modifier.rotate(180f))
+            }
+            SkipControl(state.readyDurationMs > 0, forward = false, onClick = { onSkip(-30_000) })
+            FilledIconButton(onClick = onPrimary, shape = CircleShape,
+                colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
+                    containerColor = com.elainalisten.ui.theme.themeGold, contentColor = androidx.compose.ui.graphics.Color.Black),
+                modifier = Modifier.size(if (compact) 56.dp else 68.dp).testTag("player-toggle")) {
+                val icon = when (state.problem) {
+                    ReadingProblem.NextPage, ReadingProblem.PixivSeries -> R.drawable.ic_browser
+                    ReadingProblem.Queue -> R.drawable.ic_queue
+                    ReadingProblem.Playback, ReadingProblem.Synthesis -> R.drawable.ic_refresh
+                    null -> if (state.playRequested) R.drawable.ic_pause else R.drawable.ic_play
                 }
-                if (action != null) {
-                    Button(onClick = onPrimary, modifier = Modifier.testTag("player-toggle")) {
-                        Text(stringResource(action))
-                    }
-                } else {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SkipControl(state.readyDurationMs > 0, forward = false, onClick = { onSkip(-10_000) })
-                        FilledIconButton(
-                            onClick = onPrimary,
-                            shape = CircleShape,
-                            modifier = Modifier.size(if (compact) 56.dp else 68.dp).testTag("player-toggle"),
-                        ) {
-                            val pause = state.playRequested
-                            Icon(
-                                painterResource(if (pause) R.drawable.ic_pause else R.drawable.ic_play),
-                                stringResource(if (pause) R.string.player_pause else R.string.player_play),
-                                Modifier.size(30.dp),
-                            )
-                        }
-                        SkipControl(state.readyDurationMs > 0, forward = true, onClick = { onSkip(10_000) })
-                    }
-                }
+                Icon(painterResource(icon), stringResource(action), Modifier.size(24.dp))
+            }
+            SkipControl(state.readyDurationMs > 0, forward = true, onClick = { onSkip(30_000) })
+            IconButton(onClick = { onChapter(state.chapterIndex + 1) },
+                enabled = state.chapterIndex + 1 < count && state.translationChapter == null) {
+                Icon(painterResource(R.drawable.ic_skip_next), stringResource(R.string.player_next_chapter))
             }
         }
     }
@@ -125,63 +113,46 @@ internal fun PlaybackDock(
 
 @Composable
 private fun SkipControl(enabled: Boolean, forward: Boolean, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val iconColor = if (enabled) colors.primary else colors.onSurface.copy(alpha = 0.38f)
-    val label = stringResource(if (forward) R.string.player_forward_10 else R.string.player_rewind_10)
-    Column(
-        Modifier.sizeIn(minWidth = 56.dp, minHeight = 48.dp).clip(RoundedCornerShape(20.dp))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Surface(shape = CircleShape, color = colors.surfaceContainerHigh) {
-            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.ic_skip_next), null,
-                    Modifier.size(23.dp).rotate(if (forward) 0f else 180f), tint = iconColor)
-            }
-        }
-        Text(label, style = MaterialTheme.typography.labelSmall, color = iconColor)
+    val label = stringResource(if (forward) R.string.player_forward_30 else R.string.player_rewind_30)
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.semantics { contentDescription = label }) {
+        Text(if (forward) "+30" else "−30", style = MaterialTheme.typography.labelLarge)
     }
 }
 
 @Composable
-internal fun SeekUnavailableHint(state: ReadingState) {
-    if (state.readyDurationMs > 0) return
-    val reason = when {
-        state.problem != null -> R.string.player_seek_retry_hint
-        state.generating || state.turningPage -> R.string.player_seek_preparing_hint
-        else -> R.string.player_seek_start_hint
-    }
-    Text(stringResource(reason), style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-@Composable
-private fun PlaybackProgress(state: ReadingState, onSeek: (Long) -> Unit) {
+private fun PlaybackProgress(state: ReadingState, onSeek: (Long) -> Unit, onUnavailable: () -> Unit) {
     var drag by remember(state.article, state.chapterIndex, state.voice) { mutableStateOf<Float?>(null) }
     var dragDuration by remember(state.article, state.chapterIndex, state.voice) { mutableLongStateOf(0L) }
     val actual = if (state.readyDurationMs > 0) state.positionMs.toFloat() / state.readyDurationMs else 0f
     val seekDescription = stringResource(R.string.player_seek_description)
-    PlayerSlider(
-        value = (drag ?: actual).coerceIn(0f, 1f),
-        onValueChange = {
-            if (drag == null) dragDuration = state.readyDurationMs
-            drag = it
-        },
-        onValueChangeFinished = {
-            drag?.let { onSeek((it.toDouble() * dragDuration).roundToLong()) }
-            drag = null
-        },
-        enabled = state.readyDurationMs > 0,
-        modifier = Modifier.fillMaxWidth().testTag("player-progress").semantics { contentDescription = seekDescription },
-    )
+    Box(Modifier.fillMaxWidth()) {
+        PlayerSlider(
+            value = (drag ?: actual).coerceIn(0f, 1f),
+            onValueChange = {
+                if (drag == null) dragDuration = state.readyDurationMs
+                drag = it
+            },
+            onValueChangeFinished = {
+                drag?.let { onSeek((it.toDouble() * dragDuration).roundToLong()) }
+                drag = null
+            },
+            enabled = state.readyDurationMs > 0,
+            modifier = Modifier.fillMaxWidth().testTag("player-progress").semantics { contentDescription = seekDescription },
+        )
+        if (state.readyDurationMs <= 0) Box(Modifier.matchParentSize().clickable(onClick = onUnavailable))
+    }
     val shown = drag?.let { (it.toDouble() * dragDuration).roundToLong() } ?: state.positionMs
     val ready = elapsed(if (drag != null) dragDuration else state.readyDurationMs)
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(elapsed(shown), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-        Text(if (state.generating && state.readyDurationMs > 0) stringResource(R.string.player_ready_time, ready) else ready,
-            style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+        val remaining = ((state.estimatedTotalMs - shown).coerceAtLeast(0L) / state.speed).toLong()
+        Column(horizontalAlignment = Alignment.End) {
+            Text(if (state.generating && state.readyDurationMs > 0) stringResource(R.string.player_ready_time, ready) else ready,
+                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+            Text(stringResource(R.string.player_estimate_remaining, elapsed(remaining)),
+                style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+        }
     }
 }
 
@@ -192,11 +163,10 @@ internal fun SleepTimerCard(reading: ReadingViewModel) {
     val countdown = timer as? SleepTimer.Countdown
     var extending by remember(countdown != null) { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
-    OutlinedCard(
+    Card(
         Modifier.fillMaxWidth().testTag("sleep-timer"),
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.outlinedCardColors(containerColor = colors.surface),
-        border = BorderStroke(1.dp, colors.outlineVariant),
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceContainer),
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             FlowRow(

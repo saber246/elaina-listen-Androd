@@ -104,6 +104,7 @@ internal fun ElainaApp(
     val scope = rememberCoroutineScope()
     val resources = LocalResources.current
     val limit = stringResource(R.string.browser_tab_limit, BrowserTabs.maxTabs)
+    var focusRecommendations by rememberSaveable { mutableStateOf(false) }
     var homeInput by rememberSaveable { mutableStateOf<HomeInputMode?>(null) }
     var inputError by rememberSaveable { mutableStateOf<Int?>(null) }
     var homeWebReading by remember { mutableStateOf<HomeWebReading?>(null) }
@@ -168,6 +169,10 @@ internal fun ElainaApp(
 
     fun select(destination: Destination) {
         if (destination != Destination.Browser) homeWebReading = null
+        if (destination == Destination.Player) {
+            navController.navigate(destination.route) { launchSingleTop = true }
+            return
+        }
         navController.navigate(destination.route) {
             launchSingleTop = true
             restoreState = destination != Destination.Home
@@ -377,17 +382,13 @@ internal fun ElainaApp(
                     expandedHeight = if (destination == Destination.Browser) 48.dp else 64.dp,
                     windowInsets = safeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
                     title = {
-                        if (destination == Destination.Home) {
-                            HomeInputButton { showInput(HomeInputMode.AddressOrText) }
-                        } else if (destination != Destination.Browser) {
+                        if (destination != Destination.Browser) {
                             Text(stringResource(destination.title), fontWeight = FontWeight.SemiBold)
                         }
                     },
                     navigationIcon = {
                         val previousRoute = navController.previousBackStackEntry?.destination?.route
-                        val fromLibrary = destination == Destination.Recommendations &&
-                            previousRoute in setOf(Destination.Bookmarks.route, Destination.Favorites.route)
-                        if (!isTopLevel || fromLibrary ||
+                        if (!isTopLevel ||
                             (destination == Destination.Browser && previousRoute == Destination.Recommendations.route)) {
                             IconButton(onClick = { navController.popBackStack() }) {
                                 Icon(
@@ -401,7 +402,7 @@ internal fun ElainaApp(
                         if (destination == Destination.Browser) {
                             BrowserTabActions(tabs) { scope.launch { snackbar.showSnackbar(limit) } }
                         }
-                        if (isTopLevel || destination == Destination.Browser) {
+                        if (destination == Destination.My || destination == Destination.Browser) {
                             IconButton(onClick = { open(Destination.Settings) }) {
                                 Icon(
                                     painterResource(Destination.Settings.icon),
@@ -418,8 +419,15 @@ internal fun ElainaApp(
             }
         },
         bottomBar = {
-            if (isTopLevel || destination == Destination.Browser) {
-                NavigationBar(
+            if (destination != Destination.Player) Column {
+                val playback by reading.state.collectAsStateWithLifecycle()
+                val cover = playback.bookmarkId?.let { id -> bookmarksByWork[Bookmark.workKey(id, playback.article?.sourceUrl)] }
+                val queued = allQueue.firstOrNull { it.id == playback.queueEntryId }
+                MiniPlayer(playback, reading::togglePlayback,
+                    onOpen = { select(Destination.Player) }, onQueue = { open(Destination.Queue) },
+                    coverUrl = queued?.coverUrl ?: cover?.coverUrl,
+                    coverAttemptedAt = queued?.coverAttemptedAt ?: cover?.coverAttemptedAt)
+                if (isTopLevel) NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surface,
                     tonalElevation = 0.dp,
                     windowInsets = safeInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
@@ -429,11 +437,7 @@ internal fun ElainaApp(
                             selected = item == destination,
                             onClick = { if (item != destination) select(item) },
                             icon = {
-                                val selected = item == destination
-                                val outline = if (selected) Modifier.border(1.dp, themeGold, RoundedCornerShape(9.dp)) else Modifier
-                                Box(Modifier.size(30.dp).then(outline), contentAlignment = Alignment.Center) {
-                                    Icon(painterResource(item.icon), contentDescription = null, modifier = Modifier.size(20.dp))
-                                }
+                                Icon(painterResource(item.icon), null, Modifier.size(24.dp))
                             },
                             label = { Text(stringResource(item.title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             modifier = Modifier.testTag("tab-${item.route}"),
@@ -456,13 +460,13 @@ internal fun ElainaApp(
             composable(Destination.Home.route) {
                 val resume by reading.resume.collectAsStateWithLifecycle()
                 val playback by reading.state.collectAsStateWithLifecycle()
-                val seriesCount by produceState(0, bookmarksByWork, catalogs) {
-                    value = withContext(Dispatchers.Default) {
-                        val known = catalogs.values.flatMap { catalog -> catalog.entries.map { "pixiv:${it.id}" to catalog.id } }.toMap()
-                        bookmarksByWork.mapNotNull { (id, bookmark) ->
-                            if (id.startsWith("pixiv:")) known[id] ?: bookmark.pixivSeries()?.id else null
-                        }.distinct().size
-                    }
+                val downloads by reading.downloads.items.collectAsStateWithLifecycle()
+                val workProgress by reading.workProgress.collectAsStateWithLifecycle()
+                val history = remember(workProgress, bookmarksByWork, favorites) {
+                    (favorites + bookmarksByWork).mapNotNull { (key, bookmark) ->
+                        workProgress[key]?.let { it.heardAt to it.applyTo(bookmark) }
+                            ?: bookmark.takeIf { it.hasListeningProgress() || it.completed }?.let { it.updatedAt to it }
+                    }.sortedByDescending { it.first }.map { it.second }
                 }
                 val draft = resume
                 val recent = draft?.bookmark?.let { bookmark ->
@@ -470,16 +474,21 @@ internal fun ElainaApp(
                 }
                 HomePage(
                     bookmarkCount = bookmarksByWork.size,
-                    seriesCount = seriesCount,
-                    pendingQueueCount = allQueue.count { !it.completed },
+                    queueCount = allQueue.count { !it.completed },
+                    downloadCount = downloads.size,
+                    favoriteCount = favorites.size,
+                    recentItems = history.filterNot { it.id == recent?.id }.take(12),
+                    recommendationState = recommendationState,
                     recent = recent,
                     onBookmarks = { open(Destination.Bookmarks) },
                     onQueue = { open(Destination.Queue) },
                     onDownloads = { open(Destination.Downloads) },
                     onFavorites = { open(Destination.Favorites) },
-                    onRecommendations = { select(Destination.Recommendations) },
-                    onOpenBrowser = { select(Destination.Browser) },
-                    onPaste = { showInput(HomeInputMode.Text) },
+                    onRecommendations = { open(Destination.Recommendations) },
+                    focusRecommendations = focusRecommendations,
+                    onRecommendationsFocused = { focusRecommendations = false },
+                    onInput = { showInput(HomeInputMode.AddressOrText) },
+                    onRecent = { if (reading.restoreBookmark(it)) select(Destination.Player) },
                     onResume = {
                         if (draft != null) {
                             val sameReading = playback.bookmarkId == draft.bookmark.id && playback.queueEntryId == draft.queueEntryId
@@ -491,6 +500,28 @@ internal fun ElainaApp(
                         }
                     },
                 )
+            }
+            composable(Destination.My.route) {
+                val downloads by reading.downloads.items.collectAsStateWithLifecycle()
+                val seriesCount by produceState(0, bookmarksByWork, catalogs) {
+                    value = withContext(Dispatchers.Default) {
+                        val known = catalogs.values.flatMap { catalog -> catalog.entries.map { "pixiv:${it.id}" to catalog.id } }.toMap()
+                        bookmarksByWork.mapNotNull { (id, bookmark) ->
+                            if (id.startsWith("pixiv:")) known[id] ?: bookmark.pixivSeries()?.id else null
+                        }.distinct().size
+                    }
+                }
+                MyPage(bookmarksByWork.values.toList(), seriesCount, allQueue.size, downloads.size,
+                    onNavigate = {
+                        if (it == Destination.Recommendations) {
+                            focusRecommendations = true
+                            select(Destination.Home)
+                        } else open(it)
+                    },
+                    onBook = { bookmark ->
+                        savedArticleId = bookmark.id
+                        open(Destination.SavedArticle)
+                    })
             }
             composable(Destination.Creative.route) {
                 CreativePage(onSettings = { open(Destination.AiSettings) })
@@ -639,8 +670,7 @@ internal fun ElainaApp(
                     onResume = { if (reading.restoreBookmark(it)) select(Destination.Player) },
                     onOpenOriginal = { savedArticleId = it.id; open(Destination.SavedArticle) },
                     onUnlike = { reading.setBookmarkLiked(it, false) },
-                    onDownload = { bookmark -> downloadRequest = runCatching(bookmark::readArticle).getOrNull() },
-                    onRecommendations = { open(Destination.Recommendations) })
+                    onDownload = { bookmark -> downloadRequest = runCatching(bookmark::readArticle).getOrNull() })
             }
             composable(Destination.ReadingArticle.route) {
                 val state by reading.state.collectAsStateWithLifecycle()
@@ -682,7 +712,6 @@ internal fun ElainaApp(
                         }
                     },
                     onDownloadSeries = { seriesDownloadRequest = it },
-                    onRecommendations = { open(Destination.Recommendations) },
                     onSetLiked = reading::setBookmarkLiked,
                     onEditTags = { bookmark ->
                         scope.launch {
@@ -734,6 +763,7 @@ internal fun ElainaApp(
             }
             composable(Destination.Settings.route) {
                 SettingsPage(
+                    onOpenStorage = { open(Destination.Storage) },
                     onOpenVoices = { open(Destination.Voices) },
                     onOpenAzure = { open(Destination.Azure) },
                     onOpenAi = { open(Destination.AiSettings) },
@@ -742,6 +772,9 @@ internal fun ElainaApp(
                     reading = reading,
                     appearance = appearance,
                 )
+            }
+            composable(Destination.Storage.route) {
+                StoragePage(onVoices = { open(Destination.Voices) }, onDownloads = { open(Destination.Downloads) })
             }
             composable(Destination.About.route) { AboutPage() }
         }

@@ -129,7 +129,7 @@ class BrowserTest {
         """.trimIndent()
         fun loadBrowser() {
             compose.onNodeWithTag("tab-home").performClick()
-            compose.onNodeWithText(compose.activity.getString(R.string.home_browse_action)).performScrollTo().performClick()
+            compose.onNodeWithTag("tab-browser").performClick()
             compose.runOnIdle { browser.view().loadDataWithBaseURL(url, html, "text/html", "UTF-8", url) }
             compose.waitUntil(timeoutMillis = 15_000) { browser.state.url == url && !browser.state.loading }
         }
@@ -233,7 +233,7 @@ class BrowserTest {
         assertFalse(WebAddress.isAllowed("file:///android_asset/kokoro_int8_fp16.litertlm"))
         assertFalse(WebAddress.isAllowed("content://example.org/payload"))
 
-        compose.onNodeWithText(text(R.string.home_browse_action)).performClick()
+        compose.onNodeWithTag("tab-browser").performClick()
         compose.onNodeWithTag("browser-address").assertIsDisplayed().performTextReplacement("javascript:alert(1)")
         compose.onNodeWithText(text(R.string.browser_go)).performClick()
         compose.onNodeWithText(text(R.string.browser_invalid_address)).assertIsDisplayed()

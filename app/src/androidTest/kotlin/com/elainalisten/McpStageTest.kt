@@ -1,5 +1,6 @@
 package com.elainalisten
 
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -76,8 +77,9 @@ class McpStageTest {
     }
 
     private fun enterSettings() {
+        compose.onNodeWithTag("tab-my").performClick()
         compose.onNodeWithContentDescription(text(R.string.nav_settings)).performClick()
-        compose.onNodeWithText(text(R.string.mcp_title)).performClick()
+        compose.onNodeWithText(text(R.string.mcp_title)).performScrollTo().performClick()
     }
 
     private fun enable(): String {

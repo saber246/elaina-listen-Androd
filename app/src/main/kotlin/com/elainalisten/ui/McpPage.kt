@@ -1,6 +1,9 @@
 package com.elainalisten.ui
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Card
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -34,25 +37,29 @@ internal fun McpPage(bridge: McpBridge) {
     var showToken by remember(token) { mutableStateOf(false) }
     PageColumn {
         Text(stringResource(R.string.mcp_description))
-        McpPermission.entries.forEach { permission ->
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(
-                    checked = permission in selected,
-                    onCheckedChange = { checked ->
-                        selected = if (checked) selected + permission else selected - permission
-                    },
-                    enabled = token == null && !status.starting,
-                    modifier = Modifier.testTag("mcp-permission-${permission.name}"),
-                )
-                Text(stringResource(when (permission) {
-                    McpPermission.Browser -> R.string.mcp_browser_permission
-                    McpPermission.Playback -> R.string.mcp_playback_permission
-                    McpPermission.Bookmarks -> R.string.mcp_bookmarks_permission
-                }))
+        Card(Modifier.fillMaxWidth(), colors = filledCardColors()) {
+            Column(Modifier.padding(12.dp)) {
+                McpPermission.entries.forEach { permission ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = permission in selected,
+                            onCheckedChange = { checked ->
+                                selected = if (checked) selected + permission else selected - permission
+                            },
+                            enabled = token == null && !status.starting,
+                            modifier = Modifier.testTag("mcp-permission-${permission.name}"),
+                        )
+                        Text(stringResource(when (permission) {
+                            McpPermission.Browser -> R.string.mcp_browser_permission
+                            McpPermission.Playback -> R.string.mcp_playback_permission
+                            McpPermission.Bookmarks -> R.string.mcp_bookmarks_permission
+                        }))
+                    }
+                }
             }
         }
         if (token == null) {

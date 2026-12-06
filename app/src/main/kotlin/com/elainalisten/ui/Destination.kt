@@ -11,6 +11,8 @@ internal enum class Destination(
 ) {
     Home("home", R.string.nav_home, R.drawable.ic_home),
     Browser("browser", R.string.nav_browser, R.drawable.ic_browser),
+    My("my", R.string.nav_my, R.drawable.ic_bookmark),
+    Storage("storage", R.string.storage_title, R.drawable.ic_download),
     Creative("creative", R.string.nav_creative, R.drawable.ic_article),
     AiSettings("ai-settings", R.string.ai_settings, R.drawable.ic_settings),
     SavedArticle("saved-article", R.string.read_original, R.drawable.ic_bookmark),
@@ -33,7 +35,7 @@ internal enum class Destination(
 
 internal val topLevelDestinations = listOf(
     Destination.Home,
+    Destination.Browser,
+    Destination.My,
     Destination.Creative,
-    Destination.Player,
-    Destination.Recommendations,
 )

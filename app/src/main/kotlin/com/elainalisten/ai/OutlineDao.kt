@@ -43,6 +43,9 @@ internal data class OutlineChapter(
 
 @Dao
 internal interface OutlineDao {
+    @Query("DELETE FROM outline_projects WHERE id = :id")
+    suspend fun delete(id: String)
+
     @Query("SELECT * FROM outline_projects ORDER BY updatedAt DESC, id")
     fun projects(): Flow<List<OutlineProject>>
 

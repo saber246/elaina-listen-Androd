@@ -21,7 +21,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Card
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -289,7 +289,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.observeP
 private fun ArticleActions(
     actions: List<LibraryAction>, primary: LibraryAction?, modifier: Modifier, extra: @Composable () -> Unit = {},
 ) {
-    OutlinedCard(modifier.fillMaxWidth().testTag("article-actions")) {
+    Card(modifier.fillMaxWidth().testTag("article-actions"), colors = filledCardColors()) {
         FlowRow(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             actions.forEach { action -> LibraryActionButton(action, primary = action == primary) }
             extra()

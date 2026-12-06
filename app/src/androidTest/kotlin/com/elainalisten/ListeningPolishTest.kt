@@ -51,7 +51,9 @@ class ListeningPolishTest {
             listOf(Chapter("清理保留收藏", listOf("河水静静地流。"))))
         val id = runBlocking { reading.putBookmark(article) }
         try {
+            compose.onNodeWithTag("tab-my").performClick()
             compose.onNodeWithContentDescription(text(R.string.nav_settings)).performClick()
+            openStorage()
             compose.onNodeWithTag("clear-reading-cache").performScrollTo().performClick()
             compose.waitUntil(timeoutMillis = 15_000) { !orphan.exists() }
             assertTrue(active.exists())
@@ -102,7 +104,8 @@ class ListeningPolishTest {
         val article = ReadableArticle("倒计时暂停", null, listOf(Chapter("倒计时暂停", listOf("故事还在继续。".repeat(8)))))
         compose.runOnIdle { reading.playArticle(article, voice = Voice.AzureXiaoxiao) }
         try {
-            compose.onNodeWithTag("tab-player").performClick()
+            compose.onNodeWithTag("mini-player").performClick()
+            compose.onNodeWithContentDescription(text(R.string.sleep_title)).performScrollTo().performClick()
             compose.onNodeWithText(text(R.string.sleep_start)).performScrollTo().performClick()
             compose.onNodeWithText(text(R.string.sleep_extend)).performScrollTo().performClick()
             compose.onNodeWithTag("sleep-confirm-extension").performClick()
@@ -145,8 +148,8 @@ class ListeningPolishTest {
         try {
             compose.runOnIdle { reading.playArticle(article, voice = Voice.AzureXiaoxiao) }
             compose.waitUntil(timeoutMillis = 20_000) { reading.state.value.readyParts == reading.state.value.totalParts }
-            compose.onNodeWithTag("tab-player").performClick()
-            compose.onNodeWithText(text(R.string.read_original)).performScrollTo().performClick()
+            compose.onNodeWithTag("mini-player").performClick()
+            compose.onNodeWithTag("player-original").performScrollTo().performClick()
             compose.waitUntil(timeoutMillis = 12_000) { reading.state.value.sentenceRange?.first == 7 }
             assertHighlighted("第二句开始了。")
             compose.runOnIdle { reading.pause(); reading.seekTo(4_900) }
@@ -174,21 +177,30 @@ class ListeningPolishTest {
         val previousColor = preferences.color.value
         try {
             compose.onNodeWithText("轻语听书").assertDoesNotExist()
+            compose.onNodeWithTag("tab-my").performClick()
             compose.onNodeWithContentDescription(text(R.string.nav_settings)).performClick()
+            openTheme()
             listOf(R.string.theme_pink, R.string.theme_lavender, R.string.theme_mint, R.string.theme_blue).forEach { label ->
                 compose.onNodeWithText(text(label)).assertIsDisplayed()
             }
-            compose.onNodeWithTag("clear-reading-cache").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText(text(R.string.theme_mint)).performScrollTo()
             compose.onNodeWithText(text(R.string.theme_mint)).performClick().assertIsSelected()
-            compose.onNodeWithText(text(R.string.theme_dark)).performClick().assertIsSelected()
+            closeDialog()
+            chooseOption(R.string.theme_dark_mode, R.string.theme_dark)
+            openStorage()
+            compose.onNodeWithTag("clear-reading-cache").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
             compose.activityRule.scenario.recreate()
             assertEquals(DarkMode.On, AppearancePreferences(compose.activity).darkMode.value)
             assertEquals(ThemeColor.Mint, AppearancePreferences(compose.activity).color.value)
+            openTheme()
             compose.onNodeWithText(text(R.string.theme_mint)).assertIsSelected()
             compose.onNodeWithText(text(R.string.theme_journey_starlight)).performClick().assertIsSelected()
+            closeDialog()
+            compose.onNodeWithText(text(R.string.theme_dark_mode)).performScrollTo().performClick()
             compose.onNodeWithText(text(R.string.theme_dark)).assertIsSelected()
+            closeDialog()
             compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
+            compose.onNodeWithTag("tab-home").performClick()
             compose.runOnIdle {
                 val reader = compose.activity.reading
                 reader.playArticle(ReadableArticle("深色阅读", null,
@@ -201,11 +213,14 @@ class ListeningPolishTest {
             listOf("home", "browser", "player").forEach { page ->
                 if (page == "browser") {
                     compose.runOnIdle { (compose.activity.application as ElainaApplication).browser.showHome() }
-                    compose.onNodeWithText(text(R.string.home_browse_action)).performScrollTo().performClick()
+                    compose.onNodeWithTag("tab-browser").performClick()
+                } else if (page == "player") {
+                    compose.onNodeWithTag("mini-player").performClick()
+                    compose.onNodeWithTag("player-cover").assertIsDisplayed()
                 } else compose.onNodeWithTag("tab-$page").performClick()
-                assertBackground(page)
+                if (page != "player") assertBackground(page)
             }
-            compose.onNodeWithText(text(R.string.read_original)).performScrollTo().performClick()
+            compose.onNodeWithTag("player-original").performScrollTo().performClick()
             assertBackground("article")
         } finally {
             preferences.setColor(previousColor)
@@ -225,8 +240,9 @@ class ListeningPolishTest {
         val previousColor = preferences.color.value
         val previousMode = preferences.darkMode.value
         try {
+            compose.onNodeWithTag("tab-my").performClick()
             compose.onNodeWithContentDescription(text(R.string.nav_settings)).performClick()
-            compose.onNodeWithText("开启").performClick().assertIsSelected()
+            chooseOption(R.string.theme_dark_mode, R.string.theme_dark)
             val backgrounds = mapOf(
                 ThemeColor.Journey to Color(0xFF221E2E),
                 ThemeColor.Pink to Color(0xFF3B2331),
@@ -235,13 +251,17 @@ class ListeningPolishTest {
                 ThemeColor.Blue to Color(0xFF192D43),
             )
             backgrounds.forEach { (accent, background) ->
-                compose.onNodeWithText(text(accent.label)).performClick().assertIsSelected()
+                chooseOption(R.string.theme_color, accent.label)
                 assertBackground(accent.name, background)
             }
+            compose.onNodeWithText(text(R.string.theme_dark_mode)).performScrollTo().performClick()
             assertFill(compose.onNodeWithText(text(R.string.theme_system)), Color(0xFF21364C))
+            closeDialog()
+            openTheme()
             assertFill(compose.onNodeWithText(text(R.string.theme_blue)), Color(0xFF1C456A))
+            closeDialog()
             assertCleanupButtonFill(Color(0xFFA0CAFF))
-            compose.onNodeWithText("关闭").performClick().assertIsSelected()
+            chooseOption(R.string.theme_dark_mode, R.string.theme_light)
             assertBackground("blue light settings", Color(0xFFFAF9FC))
             assertCleanupButtonFill(Color(0xFF285C87))
         } finally {
@@ -256,15 +276,20 @@ class ListeningPolishTest {
         val previousColor = preferences.color.value
         val previousMode = preferences.darkMode.value
         try {
+            compose.onNodeWithTag("tab-my").performClick()
             compose.onNodeWithContentDescription(text(R.string.nav_settings)).performClick()
-            compose.onNodeWithText("开启").performClick().assertIsSelected()
-            compose.onNodeWithText("纯黑").performClick().assertIsSelected()
+            chooseOption(R.string.theme_dark_mode, R.string.theme_dark)
+            chooseOption(R.string.theme_color, ThemeColor.Black.label)
             assertBackground("black dark settings", Color.Black)
             assertCleanupButtonFill(Color(0xFF232323))
+            openTheme()
             assertFill(compose.onNodeWithText("纯黑"), Color(0xFF1E1E1E))
+            closeDialog()
             compose.activityRule.scenario.recreate()
+            openTheme()
             compose.onNodeWithText("纯黑").assertIsSelected()
-            compose.onNodeWithText("关闭").performClick().assertIsSelected()
+            closeDialog()
+            chooseOption(R.string.theme_dark_mode, R.string.theme_light)
             assertBackground("black light settings", Color(0xFFFAFAFA))
             assertCleanupButtonFill(Color(0xFF111111))
 
@@ -316,11 +341,12 @@ class ListeningPolishTest {
                     attributes.recycle()
                 }
             }
+            compose.onNodeWithTag("tab-my").performClick()
             compose.onNodeWithContentDescription(text(R.string.nav_settings)).performClick()
             assertCleanupButtonFill(Color(0xFFA789D1))
-            compose.onNodeWithText(text(R.string.theme_mint)).performClick()
+            chooseOption(R.string.theme_color, R.string.theme_mint)
             assertCleanupButtonFill(Color(0xFF8BD7B7))
-            compose.onNodeWithText(text(R.string.theme_light)).performClick()
+            chooseOption(R.string.theme_dark_mode, R.string.theme_light)
             assertCleanupButtonFill(Color(0xFF246750))
         } finally {
             preferences.setColor(previousColor)
@@ -329,8 +355,29 @@ class ListeningPolishTest {
         }
     }
 
+    private fun openStorage() {
+        compose.onNodeWithText(text(R.string.storage_title)).performScrollTo().performClick()
+    }
+
+    private fun openTheme() {
+        compose.onNodeWithText(text(R.string.theme_color)).performScrollTo().performClick()
+    }
+
+    private fun closeDialog() {
+        compose.onNodeWithText(text(R.string.dismiss)).performClick()
+    }
+
+    private fun chooseOption(row: Int, option: Int) {
+        compose.onNodeWithText(text(row)).performScrollTo().performClick()
+        compose.onNodeWithText(text(option)).performClick().assertIsSelected()
+        closeDialog()
+    }
+
     private fun assertCleanupButtonFill(expected: Color) {
-        assertFill(compose.onNodeWithTag("clear-reading-cache"), expected)
+        openStorage()
+        val button = compose.onNodeWithTag("clear-reading-cache").performScrollTo()
+        assertFill(button, expected)
+        compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
     }
 
     private fun assertFill(node: SemanticsNodeInteraction, expected: Color) {

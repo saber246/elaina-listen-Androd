@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -100,6 +102,7 @@ internal fun BrowserAddressBar(browser: BrowserSession) {
             onValueChange = { browser.addressInput = it },
             modifier = Modifier.weight(1f).testTag("browser-address"),
             label = { Text(stringResource(R.string.browser_address)) },
+            shape = RoundedCornerShape(16.dp),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { navigate() }),
@@ -400,9 +403,13 @@ private fun BrowserHome(
         if (websites.isNotEmpty() && visible.isEmpty()) item {
             Text(stringResource(R.string.website_search_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        items(visible, key = Bookmark::id) { site ->
-            WebsiteCard(site, onOpen = { onOpen(site) }, onRemove = { removing = site }) {
-                onPin(site, !site.websitePinned)
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(visible, key = Bookmark::id) { site ->
+                    WebsiteShortcut(site, onOpen = { onOpen(site) }, onRemove = { removing = site }) {
+                        onPin(site, !site.websitePinned)
+                    }
+                }
             }
         }
     }
@@ -420,7 +427,7 @@ private fun BrowserHome(
 }
 
 @Composable
-private fun WebsiteCard(site: Bookmark, onOpen: () -> Unit, onRemove: () -> Unit, onPin: () -> Unit) {
+private fun WebsiteShortcut(site: Bookmark, onOpen: () -> Unit, onRemove: () -> Unit, onPin: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     val menuLabel = stringResource(R.string.website_actions)
     val icon = remember(site.websiteIcon) {
@@ -431,16 +438,16 @@ private fun WebsiteCard(site: Bookmark, onOpen: () -> Unit, onRemove: () -> Unit
             }.getOrNull()
         }
     }
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().testTag("site-${site.id}").combinedClickable(
+    Box {
+        Column(
+            Modifier.width(80.dp).testTag("site-"+site.id).combinedClickable(
                 role = Role.Button, onClick = onOpen, onLongClick = { menuOpen = true }, onLongClickLabel = menuLabel,
-            ).padding(start = 12.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ).padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(
-                Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+                Modifier.size(48.dp).clip(CircleShape)
                     .background(MaterialTheme.colorScheme.secondaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
@@ -449,25 +456,18 @@ private fun WebsiteCard(site: Bookmark, onOpen: () -> Unit, onRemove: () -> Unit
                 } else Icon(painterResource(R.drawable.ic_browser), contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(site.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(site.url.orEmpty(), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (site.websitePinned) Text(stringResource(R.string.website_pinned),
-                    color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+            Text(site.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (site.websitePinned) Text(stringResource(R.string.website_pinned), style = MaterialTheme.typography.labelSmall)
+            IconButton(onClick = { menuOpen = true }, modifier = Modifier.semantics { contentDescription = menuLabel }) {
+                Icon(painterResource(R.drawable.ic_more), null)
             }
-            Box {
-                IconButton(onClick = { menuOpen = true }, modifier = Modifier.semantics { contentDescription = menuLabel }) {
-                    Text("⋮", style = MaterialTheme.typography.titleLarge)
-                }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.website_open)) }, onClick = { menuOpen = false; onOpen() })
-                    DropdownMenuItem(text = {
-                        Text(stringResource(if (site.websitePinned) R.string.website_unpin else R.string.website_pin))
-                    }, onClick = { menuOpen = false; onPin() })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.bookmarks_remove)) }, onClick = { menuOpen = false; onRemove() })
-                }
-            }
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.website_open)) }, onClick = { menuOpen = false; onOpen() })
+            DropdownMenuItem(text = {
+                Text(stringResource(if (site.websitePinned) R.string.website_unpin else R.string.website_pin))
+            }, onClick = { menuOpen = false; onPin() })
+            DropdownMenuItem(text = { Text(stringResource(R.string.bookmarks_remove)) }, onClick = { menuOpen = false; onRemove() })
         }
     }
 }
