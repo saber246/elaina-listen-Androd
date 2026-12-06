@@ -22,6 +22,7 @@ import com.elainalisten.R
 import com.elainalisten.article.ArticleExtractor
 import com.elainalisten.article.PageContent
 import com.elainalisten.article.PixivEntry
+import com.elainalisten.ai.FullTranslationPlan
 import com.elainalisten.article.PixivNovel
 import com.elainalisten.article.PixivSeries
 import com.elainalisten.article.ReadableArticle
@@ -51,6 +52,8 @@ import com.elainalisten.tts.SpeechAudio
 import com.elainalisten.tts.SpeechSynthesis
 import com.elainalisten.tts.SpeechText
 import com.elainalisten.tts.Voice
+import com.elainalisten.tts.AudioCacheTrack
+import com.elainalisten.tts.SpeechAudioCache
 import com.elainalisten.tts.VoicePreferences
 import java.io.File
 import java.io.IOException
@@ -95,6 +98,8 @@ internal data class ReadingState(
     val paragraphIndex: Int = 0,
     val sentenceRange: IntRange? = null,
     val subtitle: String? = null,
+    val translationId: String? = null,
+    val translationChapter: Int? = null,
     val positionMs: Long = 0,
     val readyDurationMs: Long = 0,
     val estimatedTotalMs: Long = 0,
@@ -266,13 +271,80 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
     fun preferredDownloadVoice(article: ReadableArticle): Voice =
         active?.takeIf { it.article == article }?.voice ?: voicePreferences.defaultVoice
 
-    fun readFromOriginal(article: ReadableArticle, chapter: Int, paragraph: Int) {
+    fun readFromOriginal(article: ReadableArticle, chapter: Int, paragraph: Int, download: DownloadedArticle? = null) {
+        val translated = active?.translation?.takeIf { it.original == article }
+        if (translated != null) {
+            checkpoint()
+            cancelPageTurn()
+            val origin = translated.origin
+            if (origin.downloadOnly) {
+                startChapter(article, chapter, paragraph, origin.voice, origin.bookmarkId,
+                    segmentLength = origin.segmentLength, downloadOnly = true)
+                startService()
+            } else {
+                val position = Bookmark(origin.bookmarkId, article.title, article.sourceUrl, "", chapter, paragraph,
+                    -1, 0, 0, origin.voice.id, state.value.speed, 0, segmentLength = origin.segmentLength)
+                val queueId = origin.queueId?.takeIf { id -> queue.value.any { it.id == id } }
+                restore(position, article, queueId)
+            }
+            return
+        }
+        if (download != null) {
+            playDownloaded(download, chapter, paragraph)
+            return
+        }
         val current = active?.takeIf { it.article == article }
         playArticle(article, chapter, paragraph, current?.voice ?: voicePreferences.defaultVoice,
             current?.segmentLength ?: segmentLength.value, current?.downloadOnly ?: false)
     }
 
+    fun playTranslation(
+        plan: FullTranslationPlan, article: ReadableArticle, chapter: Int, paragraph: Int,
+        alignPlayback: Boolean, download: DownloadedArticle? = null,
+    ) {
+        queueRequest?.cancel()
+        val old = active
+        val current = state.value
+        val sameSource = current.article == plan.article
+        val origin = old?.translation?.origin?.takeIf { sameSource }
+            ?: old?.takeIf { sameSource }?.let {
+                OriginalPlayback(it.bookmarkId, it.voice, it.segmentLength, it.queueId, it.downloadOnly)
+            }
+            ?: OriginalPlayback(Bookmark.idFor(plan.article), download?.voice ?: voicePreferences.defaultVoice,
+                download?.segmentLength ?: segmentLength.value, downloadOnly = download != null)
+        val translation = TranslationPlayback(plan.trackId, plan.article, plan.chapter, origin)
+        val followCurrent = alignPlayback && sameSource && (plan.chapter == null || current.chapterIndex == plan.chapter)
+        val initialChapter = translation.translatedChapter(if (followCurrent) current.chapterIndex else chapter)
+        val initialParagraph = if (followCurrent) current.paragraphIndex else paragraph
+        val length = old?.segmentLength?.takeIf { old.translation?.id == translation.id } ?: segmentLength.value
+        val saved = workProgress.value[translation.id]?.takeIf { alignPlayback && !followCurrent && !it.completed }
+            ?.let {
+                Bookmark(translation.id, article.title, null, "", it.chapter, it.paragraph, it.part,
+                    it.offsetMs, it.positionMs, it.voiceId, it.speed, it.heardAt, segmentLength = it.segmentLength)
+            }?.takeIf { validPosition(article, it) }
+        checkpoint()
+        if (!sameSource) {
+            resetPageChain(plan.article)
+            readingTab = null
+        } else cancelPageTurn()
+        showArticle(plan.article)
+        startChapter(article, saved?.chapter ?: initialChapter, saved?.paragraph ?: initialParagraph,
+            Voice.Matcha, translation.id, saved, segmentLength = saved?.segmentLength ?: length, translation = translation)
+        startService()
+    }
+
     fun selectChapter(index: Int) {
+        val translatedReading = active?.takeIf { it.translation != null }
+        if (translatedReading != null) {
+            val track = checkNotNull(translatedReading.translation)
+            if (track.chapter != null && index != track.chapter) return
+            checkpoint()
+            cancelPageTurn()
+            startChapter(translatedReading.article, track.translatedChapter(index), 0, Voice.Matcha,
+                track.id, segmentLength = translatedReading.segmentLength, translation = track)
+            startService()
+            return
+        }
         val current = state.value
         val article = current.article ?: return
         if (index in article.chapters.indices) {
@@ -287,7 +359,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
 
     fun selectVoice(voice: Voice) {
         val reading = active ?: return
-        if (state.value.voice == voice) return
+        if (state.value.voice == voice || reading.translation != null) return
         cancelPageTurn()
         val offset = player.currentMediaItemIndex.coerceIn(0, packets.lastIndex.coerceAtLeast(0))
         val fraction = packets.getOrNull(offset)?.let { player.currentPosition.toDouble() / it.durationMs } ?: 0.0
@@ -494,6 +566,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         queueId: String? = null,
         downloadOnly: Boolean = false,
         azureRecovery: AzurePartRecovery = AzurePartRecovery(),
+        translation: TranslationPlayback? = null,
     ) {
         val parts = article.chapters.getOrNull(chapter)?.paragraphs?.flatMapIndexed { index, text ->
             chapterParts(index, text, segmentLength)
@@ -504,7 +577,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         begin(Reading(article, chapter, parts, first, voice, cacheFile(), bookmarkId, segmentLength, queueId,
             initialOffsetMs = saved?.offsetMs ?: 0L,
             positionBase = saved?.let { (it.positionMs - it.offsetMs).coerceAtLeast(0) } ?: 0L,
-            downloadOnly = downloadOnly, azureRecovery = azureRecovery),
+            downloadOnly = downloadOnly, azureRecovery = azureRecovery, translation = translation),
             autoplay = true)
     }
 
@@ -517,10 +590,12 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         active = reading
         completed = null
         mutableState.value = ReadingState(
-            article = reading.article,
+            article = reading.translation?.original ?: reading.article,
             bookmarkId = reading.bookmarkId,
             queueEntryId = reading.queueId,
-            chapterIndex = reading.chapter,
+            chapterIndex = reading.translation?.originalChapter(reading.chapter) ?: reading.chapter,
+            translationId = reading.translation?.id,
+            translationChapter = reading.translation?.chapter,
             voice = reading.voice,
             speed = state.value.speed,
             totalParts = reading.parts.size - reading.first,
@@ -545,6 +620,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                 previous?.join()
                 val synthesizer = (application as ElainaApplication).speech
                 withContext(Dispatchers.IO) {
+                    val translationCache = reading.translation?.let { SpeechAudioCache(application, AudioCacheTrack.Translation) }
                     val archiveId = if (reading.voice.isOffline) null else AzureDownloads.key(
                         reading.article, reading.encodedArticle, reading.voice, reading.segmentLength)
                     RandomAccessFile(reading.file, "rw").use { output ->
@@ -563,11 +639,15 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                                         delay(250)
                                     }
                                 }
-                                return SpeechSynthesis.synthesize(application, text, reading.voice, synthesizer, reading.segmentLength)
+                                suspend fun generate() =
+                                    SpeechSynthesis.synthesize(application, text, reading.voice, synthesizer, reading.segmentLength)
+                                return if (translationCache == null || synthesizer !== AppSpeech) generate()
+                                else translationCache.getOrSynthesize(reading.voice, reading.segmentLength, text, ::generate)
                             }
 
                             val (audio, cues) = if (reading.voice.isOffline) {
                                 synthesizeOfflinePart(part, ::synthesize) { sentence, error ->
+                                    if (reading.translation != null) throw error
                                     val notice = MatchaNotice(part.paragraph + 1, sentence + 1, error.reason)
                                     android.util.Log.w("MatchaSpeech",
                                         "Skipped paragraph ${notice.paragraph}, sentence ${notice.sentence}: ${notice.reason}")
@@ -772,7 +852,8 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
 
     private fun hasNextChapter(reading: Reading): Boolean =
         reading.chapter + 1 in reading.article.chapters.indices &&
-            (automatic.value || reading.queueId != null || reading.article.pixivFull || reading.downloadOnly)
+            (automatic.value || reading.queueId != null || reading.article.pixivFull || reading.downloadOnly ||
+                reading.translation != null)
 
     private fun hasNextWebPage(article: ReadableArticle): Boolean {
         val page = article.pagination
@@ -784,7 +865,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         ?.takeIf { seriesAutomatic.value && reading.queueId == null && followAllowed }
 
     private fun canAdvance(reading: Reading): Boolean =
-        hasNextChapter(reading) || !reading.downloadOnly &&
+        hasNextChapter(reading) || reading.translation == null && !reading.downloadOnly &&
             (hasNextWebPage(reading.article) || reading.queueId != null || nextSeriesNovel(reading) != null)
 
     private fun advanceIfFinished(reading: Reading) {
@@ -811,7 +892,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                     pageTurn = null
                     startChapter(reading.article, reading.chapter + 1, 0, reading.voice, reading.bookmarkId,
                         segmentLength = reading.segmentLength, queueId = reading.queueId,
-                        downloadOnly = reading.downloadOnly, azureRecovery = reading.azureRecovery)
+                        downloadOnly = reading.downloadOnly, azureRecovery = reading.azureRecovery, translation = reading.translation)
                 }
                 hasNextWebPage(reading.article) -> advanceWebPage(reading)
                 reading.queueId != null -> advanceQueue(reading.queueId)
@@ -1387,6 +1468,27 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
     }
 
     fun restoreResume(draft: ReadingResume, onFailure: () -> Unit = {}): Boolean {
+        if (draft.bookmark.id.startsWith("full:")) {
+            val saved = draft.bookmark
+            val track = runCatching { TranslationPlayback.decodeResume(saved) }.getOrNull() ?: return false
+            if (active?.translation?.id == track.id) {
+                if (!state.value.playRequested) togglePlayback()
+                return true
+            }
+            val translated = runCatching(saved::readArticle).getOrNull() ?: return false
+            if (!validPosition(translated, saved)) return false
+            queueRequest?.cancel()
+            checkpoint()
+            resetPageChain(track.original)
+            readingTab = null
+            showArticle(track.original)
+            val speed = saved.speed.coerceIn(0.8f, 2.5f)
+            player.setPlaybackSpeed(speed)
+            mutableState.update { it.copy(speed = speed) }
+            startChapter(translated, saved.chapter, saved.paragraph, Voice.Matcha, track.id, saved, translation = track)
+            startService()
+            return true
+        }
         if (draft.queueEntryId != null) {
             playQueued(null) { success -> if (!success) onFailure() }
             return true
@@ -1398,7 +1500,9 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         queueRequest?.cancel()
         if (saved.isWebsite) return false
         val key = Bookmark.workKey(saved.id, saved.url)
-        val reading = active?.takeIf { Bookmark.workKey(it.bookmarkId, it.article.sourceUrl) == key && !it.article.incomplete }
+        val reading = active?.takeIf {
+            it.translation == null && Bookmark.workKey(it.bookmarkId, it.article.sourceUrl) == key && !it.article.incomplete
+        }
         val current = state.value
         val canResume = current.problem == null || current.problem == ReadingProblem.Synthesis && current.azureProblem != null
         val finished = player.playbackState == Player.STATE_ENDED && current.readyParts == current.totalParts
@@ -1465,6 +1569,13 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         val heardAt = reading.heardAt
         viewModelScope.launch {
             bookmarkWrite.withLock {
+                if (reading.translation != null) {
+                    database.withTransaction {
+                        bookmarkDao.putResume(ReadingResume(bookmark = item.copy(article = reading.encodedResume)))
+                        if (heardAt != null) progressDao.checkpoint(WorkProgress.from(item, heardAt))
+                    }
+                    return@withLock
+                }
                 val queueId = reading.queueId?.takeIf { queueDao.contains(it) }
                 val key = Bookmark.workKey(item.id, item.url)
                 database.withTransaction {
@@ -1572,9 +1683,11 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         val positionBase: Long = 0,
         val downloadOnly: Boolean = false,
         val azureRecovery: AzurePartRecovery = AzurePartRecovery(),
+        val translation: TranslationPlayback? = null,
     ) {
         var heardAt: Long? = null
         val encodedArticle = Bookmark.encodeArticle(article)
+        val encodedResume = translation?.encodeResume(encodedArticle) ?: encodedArticle
         val characterCount = article.characterCount
         val durationPrefix = parts.runningFold(0L) { total, part -> total + SpeechText.estimateMs(part.text) }
         val laterChaptersMs = article.chapters.drop(chapter + 1)

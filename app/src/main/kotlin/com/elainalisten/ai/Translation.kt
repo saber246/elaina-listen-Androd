@@ -52,6 +52,9 @@ internal interface TranslationDao {
     @Query("SELECT * FROM saved_translations WHERE workId = :workId ORDER BY savedAt DESC")
     fun forWork(workId: String): Flow<List<SavedTranslation>>
 
+    @Query("SELECT * FROM saved_translations WHERE workId = :workId")
+    suspend fun loadForWork(workId: String): List<SavedTranslation>
+
     @Upsert
     suspend fun save(translation: SavedTranslation)
 }

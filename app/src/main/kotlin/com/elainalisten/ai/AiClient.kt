@@ -18,7 +18,7 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class AiFailure(val description: String) : IOException(description)
+internal class AiFailure(val description: String, val truncated: Boolean = false) : IOException(description)
 
 internal class AiClient(
     private val settings: AiSettings,
@@ -84,7 +84,9 @@ internal class AiClient(
             (!message.isNull("refusal") && message.optString("refusal").isNotBlank())) {
             throw AiFailure("服务因内容审核拒绝了请求。")
         }
-        if (choice.optString("finish_reason") == "length") throw AiFailure("服务输出达到了长度限制，请缩小生成范围。")
+        if (choice.optString("finish_reason") == "length") {
+            throw AiFailure("服务输出达到了长度限制，请缩小生成范围。", truncated = true)
+        }
         if (choice.optString("finish_reason") != "stop") throw AiFailure("服务未完成生成，请重试。")
         return message.getString("content").trim().takeIf(String::isNotBlank)
             ?: throw AiFailure("服务返回了空结果。")

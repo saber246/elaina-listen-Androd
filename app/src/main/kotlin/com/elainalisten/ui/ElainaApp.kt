@@ -148,6 +148,11 @@ internal fun ElainaApp(
     }
     val queueByWork = remember(allQueue) { allQueue.associateBy { Bookmark.workKey(it.id, it.sourceUrl) } }
     val queuedWorks = queueByWork.keys
+    fun isSeriesChapter(article: ReadableArticle): Boolean {
+        if (article.pixivSeries != null) return true
+        val id = PixivNovel.novelId(article.sourceUrl) ?: return false
+        return catalogs.values.any { catalog -> catalog.entries.any { it.id == id } }
+    }
     var pendingRemoval by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     pendingRemoval?.let { (title, remove) ->
         ConfirmRemoval(R.string.bookmarks_remove, title, onDismiss = { pendingRemoval = null }) {
@@ -579,12 +584,14 @@ internal fun ElainaApp(
                 }
                 content?.let { download ->
                     val canPlay = items.any { it.id == id && it.complete }
-                    ArticlePage(download.article, libraryActions(download.article), onRead = if (!canPlay) null else {
-                        { chapter, paragraph ->
-                            reading.playDownloaded(download, chapter, paragraph)
-                            select(Destination.Player)
-                        }
-                    })
+                    ArticlePage(download.article, libraryActions(download.article), reading = reading,
+                        seriesChapter = isSeriesChapter(download.article), downloadSource = download,
+                        onRead = if (!canPlay) null else {
+                            { chapter, paragraph ->
+                                reading.readFromOriginal(download.article, chapter, paragraph, download)
+                                select(Destination.Player)
+                            }
+                        })
                 }
             }
             composable(Destination.Interests.route) {
@@ -644,6 +651,7 @@ internal fun ElainaApp(
                         currentSentence = state.sentenceRange,
                         onOpenSource = { url -> if (tabs.current.open(url)) select(Destination.Browser) },
                         showStart = false,
+                        reading = reading, seriesChapter = isSeriesChapter(article),
                         onRead = { chapter, paragraph ->
                             reading.readFromOriginal(article, chapter, paragraph)
                             select(Destination.Player)
@@ -709,6 +717,7 @@ internal fun ElainaApp(
                         currentSentence = active?.sentenceRange,
                         onOpenSource = { url -> if (tabs.current.open(url)) select(Destination.Browser) },
                         showStart = false,
+                        reading = reading, seriesChapter = isSeriesChapter(content),
                         onRead = { chapter, paragraph ->
                             reading.readFromOriginal(content, chapter, paragraph)
                             select(Destination.Player)

@@ -93,7 +93,7 @@ internal fun PlayerPage(
 
     val bookmarks by reading.bookmarks.collectAsStateWithLifecycle()
     val queue by reading.queue.collectAsStateWithLifecycle()
-    val work = Bookmark.workKey(state.bookmarkId ?: Bookmark.idFor(article), article.sourceUrl)
+    val work = Bookmark.workKey(state.bookmarkId?.takeIf { state.translationId == null } ?: Bookmark.idFor(article), article.sourceUrl)
     val saved = bookmarks.firstOrNull { !it.isWebsite && Bookmark.workKey(it.id, it.url) == work }
     val queued = queue.firstOrNull { it.id == state.queueEntryId || Bookmark.workKey(it.id, it.sourceUrl) == work }
     val storedCover = if (queued?.coverUrl != null && (saved?.coverUrl == null || state.queueEntryId == queued.id)) {
@@ -178,6 +178,7 @@ internal fun PlayerPage(
     if (chaptersOpen) {
         ChapterPicker(
             chapters = article.chapters,
+            onlyChapter = state.translationChapter,
             onDismiss = { chaptersOpen = false },
             onSelect = {
                 chaptersOpen = false
@@ -192,6 +193,7 @@ private fun PlayerTitle(title: String, state: ReadingState, modifier: Modifier =
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
             maxLines = 3, overflow = TextOverflow.Ellipsis)
+        if (state.translationId != null) Text(stringResource(R.string.full_translation_listening))
         PlaybackStatus(state)
     }
 }
@@ -305,7 +307,7 @@ private fun PlaybackOptions(state: ReadingState, chapter: Chapter, reading: Read
             )
             Text(stringResource(R.string.player_voice), style = MaterialTheme.typography.titleMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Voice.entries.forEach { voice ->
+                Voice.entries.filter { state.translationId == null || it.isOffline }.forEach { voice ->
                     FilterChip(
                         selected = state.voice == voice,
                         onClick = { reading.selectVoice(voice) },
@@ -375,13 +377,14 @@ internal val AzureSpeechException.Detail.message: Int
     }
 
 @Composable
-private fun ChapterPicker(chapters: List<Chapter>, onDismiss: () -> Unit, onSelect: (Int) -> Unit) {
+private fun ChapterPicker(chapters: List<Chapter>, onlyChapter: Int?, onDismiss: () -> Unit, onSelect: (Int) -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.player_chapter)) },
         text = {
             LazyColumn(Modifier.heightIn(max = 320.dp)) {
                 itemsIndexed(chapters) { index, chapter ->
+                    if (onlyChapter != null && index != onlyChapter) return@itemsIndexed
                     TextButton(
                         onClick = { onSelect(index) },
                         modifier = Modifier.fillMaxWidth().testTag("chapter-picker-$index"),

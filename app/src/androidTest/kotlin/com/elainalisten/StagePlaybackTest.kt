@@ -226,6 +226,46 @@ class StagePlaybackTest {
     }
 
     @Test
+    fun translationSwitchUsesItsOwnVoiceAudioAndMatchingParagraph() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val testApp = app as PlaybackTestApplication
+            val reader = app.reading
+            val source = ReadableArticle("双语试听", null, listOf(Chapter("章", listOf("原文一。", "原文二。"))))
+            val plan = com.elainalisten.ai.FullTranslationPlan(source, null)
+            val translated = source.copy(chapters = listOf(Chapter("章", listOf("译文一。", "译文二。"))))
+            val offline = java.util.concurrent.CopyOnWriteArrayList<String>()
+            testApp.azureSpeechOverride = { SpeechAudio(FloatArray(120_000), 24_000) }
+            testApp.matchaSpeechOverride = { text ->
+                offline += text
+                SpeechAudio(FloatArray(110_250), 22_050)
+            }
+            try {
+                instrumentation.runOnMainSync { reader.playArticle(source, voice = Voice.AzureXiaoxiao) }
+                await { reader.state.value.subtitle == "原文一。" && reader.state.value.readyParts == 2 }
+                instrumentation.runOnMainSync { reader.seekTo(6_000) }
+                await { reader.state.value.subtitle == "原文二。" }
+                instrumentation.runOnMainSync {
+                    reader.playTranslation(plan, translated, 0, 0, alignPlayback = true)
+                    assertNull(reader.state.value.subtitle)
+                    reader.selectVoice(Voice.AzureYunxi)
+                }
+                await { reader.state.value.subtitle == "译文二。" }
+                assertEquals(listOf("译文二。"), offline.toList())
+                assertEquals(Voice.Matcha, reader.state.value.voice)
+                assertEquals(plan.trackId, reader.state.value.bookmarkId)
+                instrumentation.runOnMainSync { reader.readFromOriginal(source, 0, reader.state.value.paragraphIndex) }
+                await { reader.state.value.subtitle == "原文二。" }
+                assertEquals(Voice.AzureXiaoxiao, reader.state.value.voice)
+                assertNull(reader.state.value.translationId)
+            } finally {
+                instrumentation.runOnMainSync { reader.pause() }
+                testApp.azureSpeechOverride = null
+                testApp.matchaSpeechOverride = null
+            }
+        }
+    }
+
+    @Test
     fun continuousReadingAndManualNavigationCancelPendingTurn() {
         ActivityScenario.launch(MainActivity::class.java).use {
             val reader = app.reading

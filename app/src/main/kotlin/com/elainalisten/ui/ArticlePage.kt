@@ -23,10 +23,13 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -48,11 +51,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.elainalisten.R
 import com.elainalisten.ElainaApplication
+import com.elainalisten.ai.FullTranslationPlan
 import com.elainalisten.ai.SavedTranslation
 import com.elainalisten.article.ReadableArticle
 import com.elainalisten.data.Bookmark
+import com.elainalisten.playback.ReadingViewModel
+import com.elainalisten.tts.DownloadedArticle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -64,9 +72,43 @@ internal fun ArticlePage(
     onOpenSource: ((String) -> Unit)? = null,
     floatingActions: Boolean = true,
     showStart: Boolean = true,
+    reading: ReadingViewModel? = null,
+    seriesChapter: Boolean = article.pixivSeries != null,
+    downloadSource: DownloadedArticle? = null,
     onRead: ((chapter: Int, paragraph: Int) -> Unit)? = null,
 ) {
     val app = LocalContext.current.applicationContext as ElainaApplication
+    val playback = reading?.state?.collectAsStateWithLifecycle()?.value?.takeIf { it.article == article }
+    val translationAvailable = floatingActions && reading != null && !article.incomplete && article.chapters.isNotEmpty()
+    var selectedChapter by remember(article) { mutableIntStateOf(playback?.chapterIndex ?: currentParagraph?.first ?: 0) }
+    var selectedParagraph by remember(article) { mutableIntStateOf(0) }
+    val scope = selectedChapter.takeIf { seriesChapter }?.coerceIn(0, article.chapters.lastIndex.coerceAtLeast(0))
+    val loadedPlan by produceState<FullTranslationPlan?>(null, article, scope, translationAvailable) {
+        value = if (translationAvailable) withContext(Dispatchers.Default) { FullTranslationPlan(article, scope) } else null
+    }
+    val plan = loadedPlan?.takeIf { it.article == article && it.chapter == scope && translationAvailable }
+    val translationData = if (plan != null) {
+        val flow = remember(plan) {
+            app.database.translations().forWork(plan.workId).map { rows ->
+                val progress = plan.state(rows)
+                progress to plan.translated(progress)
+            }.flowOn(Dispatchers.Default)
+        }
+        androidx.compose.runtime.key(plan) {
+            flow.collectAsStateWithLifecycle(initialValue = null).value
+        }
+    } else null
+    val translationState = translationData?.first
+    val translated = translationData?.second
+    val showTranslated = plan != null && playback?.translationId == plan.trackId && translated != null
+    val visible = if (showTranslated) checkNotNull(translated) else article
+    val chapterOffset = if (showTranslated) plan.chapter ?: 0 else 0
+    val translationTitle = if (seriesChapter) R.string.full_translation_chapter else R.string.full_translation_work
+    var confirmTranslation by remember(plan) { mutableStateOf(false) }
+    val originalAnchor = playback?.let { it.chapterIndex to it.paragraphIndex } ?: currentParagraph
+    val visibleAnchor = originalAnchor?.let { (chapter, paragraph) -> (chapter - chapterOffset) to paragraph }
+    val visibleSentence = if (playback?.translationId != null && !showTranslated) null
+        else playback?.sentenceRange ?: currentSentence
     var workId by remember(article) { mutableStateOf<String?>(null) }
     LaunchedEffect(article) { workId = withContext(Dispatchers.Default) { Bookmark.idFor(article) } }
     var selection by remember(article) { mutableStateOf<TranslationTarget?>(null) }
@@ -81,24 +123,30 @@ internal fun ArticlePage(
     ) else null
     val available = listOfNotNull(actions.queue, source, actions.save)
     var actionsShown by remember(article, floatingActions) { mutableStateOf(false) }
-    val tap by rememberUpdatedState<() -> Unit>({
-        if (floatingActions && available.isNotEmpty()) actionsShown = !actionsShown
+    var fromParagraph by remember(article) { mutableStateOf(false) }
+    val tap by rememberUpdatedState<(Int?, Int?) -> Unit>({ chapter, paragraph ->
+        fromParagraph = chapter != null
+        if (chapter != null) {
+            selectedChapter = chapter
+            selectedParagraph = paragraph ?: 0
+        }
+        if (floatingActions && (available.isNotEmpty() || translationAvailable && fromParagraph)) actionsShown = !actionsShown
     })
-    fun hasHeading(title: String) = title != article.title || article.chapters.size > 1
-    val chapterStarts = remember(article) {
-        article.chapters.runningFold(1) { first, chapter ->
+    fun hasHeading(title: String) = title != visible.title || visible.chapters.size > 1
+    val chapterStarts = remember(visible) {
+        visible.chapters.runningFold(1) { first, chapter ->
             first + chapter.paragraphs.size + if (hasHeading(chapter.title)) 1 else 0
         }
     }
-    val target = currentParagraph?.let { (chapter, paragraph) ->
-        article.chapters.getOrNull(chapter)?.let {
+    val target = visibleAnchor?.let { (chapter, paragraph) ->
+        visible.chapters.getOrNull(chapter)?.let {
             chapterStarts[chapter] + paragraph + if (hasHeading(it.title)) 1 else 0
         }
     }
-    val initial = if (currentParagraph == (0 to 0)) 0 else target ?: 0
+    val initial = if (visibleAnchor == (0 to 0)) 0 else target ?: 0
     val list = rememberLazyListState(initialFirstVisibleItemIndex = initial)
-    LaunchedEffect(target, article) {
-        if (target != null && !(currentParagraph == (0 to 0) && list.firstVisibleItemIndex == 0) &&
+    LaunchedEffect(target, visible) {
+        if (target != null && !(visibleAnchor == (0 to 0) && list.firstVisibleItemIndex == 0) &&
             list.layoutInfo.visibleItemsInfo.none { it.index == target }) {
             list.scrollToItem(target)
         }
@@ -106,7 +154,7 @@ internal fun ArticlePage(
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().testTag("article-body").pointerInput(floatingActions) {
-                if (floatingActions) observePlainTap { tap() }
+                if (floatingActions) observePlainTap { tap(null, null) }
             },
             state = list,
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
@@ -127,8 +175,15 @@ internal fun ArticlePage(
                     article.pixivSeries?.title?.takeIf(String::isNotBlank)?.let {
                         Text(stringResource(R.string.pixiv_series_title, it), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (onRead != null) {
-                        if (showStart) Button(onClick = { onRead(0, 0) }) { Text(stringResource(R.string.article_start)) }
+                    if (translationState?.stale == true && !translationState.complete) {
+                        Text(stringResource(R.string.full_translation_stale), color = MaterialTheme.colorScheme.error)
+                    }
+                    if (onRead != null || showTranslated) {
+                        if (showStart) Button(onClick = {
+                            if (showTranslated) checkNotNull(reading).playTranslation(checkNotNull(plan), visible,
+                                chapterOffset, 0, alignPlayback = false, downloadSource)
+                            else onRead?.invoke(0, 0)
+                        }) { Text(stringResource(R.string.article_start)) }
                         Text(
                             stringResource(R.string.article_long_press),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -145,7 +200,8 @@ internal fun ArticlePage(
                     }
                 }
             }
-            article.chapters.forEachIndexed { chapterIndex, chapter ->
+            visible.chapters.forEachIndexed { chapterIndex, chapter ->
+                val originalChapter = chapterIndex + chapterOffset
                 if (hasHeading(chapter.title)) {
                     item(key = "chapter-$chapterIndex") {
                         Text(chapter.title, style = MaterialTheme.typography.titleLarge)
@@ -153,34 +209,36 @@ internal fun ArticlePage(
                 }
                 itemsIndexed(chapter.paragraphs, key = { index, _ -> "paragraph-$chapterIndex-$index" }) { index, paragraph ->
                     var menuOpen by remember { mutableStateOf(false) }
-                    val interactions = Modifier.pointerInput(chapterIndex, index) {
-                        detectTapGestures(onTap = { tap() }, onLongPress = { menuOpen = true })
+                    val interactions = Modifier.pointerInput(originalChapter, index) {
+                        detectTapGestures(onTap = { tap(originalChapter, index) }, onLongPress = { menuOpen = true })
                     }.semantics {
                         onLongClick(label = menuLabel) {
                             menuOpen = true
                             true
                         }
                     }
-                    val highlight = currentSentence.takeIf { currentParagraph == (chapterIndex to index) }
+                    val highlight = visibleSentence.takeIf { visibleAnchor == (chapterIndex to index) }
                     Box {
                         ReadingParagraph(paragraph, highlight, interactions.testTag("article-paragraph-$chapterIndex-$index"))
                         if (menuOpen) {
                             DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
-                                if (onRead != null) {
+                                if (onRead != null || showTranslated) {
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.article_read_paragraph)) },
                                         onClick = {
                                             menuOpen = false
-                                            onRead(chapterIndex, index)
+                                            if (showTranslated) checkNotNull(reading).playTranslation(checkNotNull(plan), visible,
+                                                originalChapter, index, alignPlayback = false, downloadSource)
+                                            else onRead?.invoke(originalChapter, index)
                                         },
                                     )
                                 }
-                                DropdownMenuItem(
+                                if (!showTranslated) DropdownMenuItem(
                                     text = { Text("选字并翻译") },
                                     enabled = workId != null,
                                     onClick = {
                                         menuOpen = false
-                                        selection = TranslationTarget(checkNotNull(workId), chapterIndex, index, paragraph, onlyParagraph)
+                                        selection = TranslationTarget(checkNotNull(workId), originalChapter, index, paragraph, onlyParagraph)
                                     },
                                 )
                             }
@@ -189,9 +247,29 @@ internal fun ArticlePage(
                 }
             }
         }
-        if (floatingActions && actionsShown && available.isNotEmpty()) {
-            ArticleActions(available, actions.queue, Modifier.align(Alignment.TopCenter).padding(horizontal = 20.dp, vertical = 6.dp))
+        if (floatingActions && actionsShown && (available.isNotEmpty() || fromParagraph && plan != null)) {
+            ArticleActions(available, actions.queue,
+                Modifier.align(Alignment.TopCenter).padding(horizontal = 20.dp, vertical = 6.dp)) {
+                if (fromParagraph && plan != null && translated == null) {
+                    TextButton(enabled = translationState != null && plan.paragraphs.isNotEmpty(),
+                        onClick = { confirmTranslation = true }, modifier = Modifier.testTag("full-translation-action")) {
+                        Text(stringResource(translationTitle))
+                    }
+                } else if (fromParagraph && plan != null && translated != null && reading != null) {
+                    TextButton(enabled = showTranslated, onClick = {
+                        val (chapter, paragraph) = originalAnchor ?: (selectedChapter to selectedParagraph)
+                        reading.readFromOriginal(article, chapter, paragraph, downloadSource)
+                    }) { Text(stringResource(R.string.full_translation_original)) }
+                    TextButton(enabled = !showTranslated, onClick = {
+                        reading.playTranslation(plan, translated, selectedChapter, selectedParagraph,
+                            alignPlayback = true, downloadSource)
+                    }) { Text(stringResource(R.string.full_translation_result)) }
+                }
+            }
         }
+    }
+    if (confirmTranslation && plan != null) {
+        FullTranslationDialog(app, plan, translationState, translationTitle, onClose = { confirmTranslation = false })
     }
     selection?.let { TranslationDialog(app, article, it, onClose = { selection = null }) }
     savedTranslation?.let { saved ->
@@ -208,10 +286,13 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.observeP
 }
 
 @Composable
-private fun ArticleActions(actions: List<LibraryAction>, primary: LibraryAction?, modifier: Modifier) {
+private fun ArticleActions(
+    actions: List<LibraryAction>, primary: LibraryAction?, modifier: Modifier, extra: @Composable () -> Unit = {},
+) {
     OutlinedCard(modifier.fillMaxWidth().testTag("article-actions")) {
         FlowRow(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             actions.forEach { action -> LibraryActionButton(action, primary = action == primary) }
+            extra()
         }
     }
 }

@@ -34,6 +34,11 @@ open class ElainaApplication : Application() {
     internal val database by lazy { BookmarkDatabase.open(this) }
     internal val aiSettings by lazy { AiSettings(this) }
     internal val aiClient by lazy { AiClient(aiSettings) }
+    internal val fullTranslations by lazy {
+        com.elainalisten.ai.FullTranslationStore(database.translations()) { endpoint, prompt ->
+            aiClient.complete(com.elainalisten.ai.AiUse.Translation, endpoint, prompt)
+        }
+    }
     internal val reading by lazy {
         ViewModelProvider.create(models, ViewModelProvider.AndroidViewModelFactory.getInstance(this))
             .get(ReadingViewModel::class)

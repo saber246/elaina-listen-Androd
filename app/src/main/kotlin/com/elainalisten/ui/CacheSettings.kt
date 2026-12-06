@@ -51,6 +51,7 @@ internal fun CacheSettings() {
             Text(stringResource(R.string.cache_voice_packs, item.voicePackBytes / 1_000_000.0))
             Text(stringResource(R.string.cache_offline_downloads, item.offlineDownloadBytes / 1_000_000.0))
             Text(stringResource(R.string.cache_azure_audio, item.azureCacheBytes / 1_000_000.0))
+            Text(stringResource(R.string.cache_translation_audio, item.translationCacheBytes / 1_000_000.0))
             Text(stringResource(R.string.cache_current_session, item.currentSessionBytes / 1_000_000.0))
             Text(stringResource(R.string.cache_old_sessions, item.oldSessionBytes / 1_000_000.0))
         }

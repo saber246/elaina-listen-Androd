@@ -11,13 +11,24 @@ import java.security.MessageDigest
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-internal class AzureAudioCache(context: Context) {
-    private val directory = File(context.cacheDir, "azure-audio")
-    private val settings = context.getSharedPreferences("audio_cache", Context.MODE_PRIVATE)
+internal fun AzureAudioCache(context: Context) = SpeechAudioCache(context, AudioCacheTrack.Azure)
+
+internal enum class AudioCacheTrack(val directory: String, val settings: String, val sampleRate: Int) {
+    Azure("azure-audio", "audio_cache", 24_000),
+    Translation("translation-audio", "translation_audio_cache", MatchaSpeech.sampleRateHz);
+
+    val disk = Any()
+    val requests = Mutex()
+    var clearGeneration = 0L
+}
+
+internal class SpeechAudioCache(context: Context, private val track: AudioCacheTrack) {
+    private val directory = File(context.cacheDir, track.directory)
+    private val settings = context.getSharedPreferences(track.settings, Context.MODE_PRIVATE)
 
     val limitMb: Int get() = settings.getInt("limit_mb", 200)
 
-    fun setLimitMb(megabytes: Int) = synchronized(disk) {
+    fun setLimitMb(megabytes: Int) = synchronized(track.disk) {
         val limit = megabytes.coerceIn(50, 500)
         settings.edit { putInt("limit_mb", limit) }
         prune(limit.toLong() * megabyte)
@@ -30,15 +41,15 @@ internal class AzureAudioCache(context: Context) {
         synthesize: suspend () -> SpeechAudio,
     ): SpeechAudio {
         val file = File(directory, key(voice, segmentLength, text))
-        synchronized(disk) { read(file) }?.let { return it }
-        return requests.withLock {
-            val generation = synchronized(disk) {
+        synchronized(track.disk) { read(file) }?.let { return it }
+        return track.requests.withLock {
+            val generation = synchronized(track.disk) {
                 read(file)?.let { return@withLock it }
-                clearGeneration
+                track.clearGeneration
             }
             val audio = synthesize()
-            synchronized(disk) {
-                if (generation == clearGeneration) {
+            synchronized(track.disk) {
+                if (generation == track.clearGeneration) {
                     write(file, audio)
                     prune(limitMb.toLong() * megabyte)
                 }
@@ -47,10 +58,10 @@ internal class AzureAudioCache(context: Context) {
         }
     }
 
-    fun sizeBytes(): Long = synchronized(disk) { directory.listFiles()?.sumOf(File::length) ?: 0L }
+    fun sizeBytes(): Long = synchronized(track.disk) { directory.listFiles()?.sumOf(File::length) ?: 0L }
 
-    fun clear(): Long = synchronized(disk) {
-        clearGeneration++
+    fun clear(): Long = synchronized(track.disk) {
+        track.clearGeneration++
         directory.listFiles().orEmpty().filter(File::isFile).sumOf { file ->
             val size = file.length()
             if (file.delete()) size else 0
@@ -63,7 +74,7 @@ internal class AzureAudioCache(context: Context) {
             val byteCount = file.length()
             if (byteCount !in 2..maxAudioBytes || byteCount % 2 != 0L) throw IOException("Invalid PCM cache")
             DataInputStream(file.inputStream().buffered()).use { data ->
-                SpeechAudio(FloatArray((byteCount / 2).toInt()) { data.readShort() / 32768f }, sampleRate)
+                SpeechAudio(FloatArray((byteCount / 2).toInt()) { data.readShort() / 32768f }, track.sampleRate)
             }.also { file.setLastModified(System.currentTimeMillis()) }
         } catch (_: IOException) {
             file.delete()
@@ -72,7 +83,7 @@ internal class AzureAudioCache(context: Context) {
     }
 
     private fun write(file: File, audio: SpeechAudio) {
-        if (audio.sampleRateHz != sampleRate || audio.samples.isEmpty()) return
+        if (audio.sampleRateHz != track.sampleRate || audio.samples.isEmpty()) return
         directory.mkdirs()
         val atomic = AtomicFile(file)
         try {
@@ -107,11 +118,7 @@ internal class AzureAudioCache(context: Context) {
             .joinToString("") { "%02x".format(it) } + ".pcm"
 
     private companion object {
-        val disk = Any()
-        val requests = Mutex()
-        var clearGeneration = 0L
         const val megabyte = 1_000_000
-        const val sampleRate = 24_000
         const val maxAudioBytes = 8_388_608L
     }
 }

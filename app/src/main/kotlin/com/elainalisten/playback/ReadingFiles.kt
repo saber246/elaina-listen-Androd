@@ -2,7 +2,9 @@ package com.elainalisten.playback
 
 import android.content.Context
 import com.elainalisten.tts.AzureAudioCache
+import com.elainalisten.tts.AudioCacheTrack
 import com.elainalisten.tts.MatchaPack
+import com.elainalisten.tts.SpeechAudioCache
 import java.io.File
 import java.util.UUID
 
@@ -16,10 +18,11 @@ internal object ReadingFiles {
         val voicePackBytes: Long,
         val offlineDownloadBytes: Long,
         val azureCacheBytes: Long,
+        val translationCacheBytes: Long,
         val currentSessionBytes: Long,
         val oldSessionBytes: Long,
     ) {
-        val cleanableBytes: Long get() = azureCacheBytes + oldSessionBytes
+        val cleanableBytes: Long get() = azureCacheBytes + translationCacheBytes + oldSessionBytes
     }
 
     fun snapshot(context: Context): Snapshot = Snapshot(
@@ -27,16 +30,15 @@ internal object ReadingFiles {
         File(context.filesDir, "offline-articles").listFiles().orEmpty()
             .filter { it.isFile && it.name.endsWith(".pcm") }.sumOf(File::length),
         AzureAudioCache(context).sizeBytes(),
+        SpeechAudioCache(context, AudioCacheTrack.Translation).sizeBytes(),
         context.cacheDir.listFiles().orEmpty().filter(::currentSession).sumOf(File::length),
         leftovers(context).sumOf(File::length),
     )
 
     fun cleanableBytes(context: Context): Long = snapshot(context).cleanableBytes
 
-    fun clear(context: Context): Long = AzureAudioCache(context).clear() + leftovers(context).sumOf { file ->
-        val bytes = file.length()
-        if (file.delete()) bytes else 0
-    }
+    fun clear(context: Context): Long =
+        AzureAudioCache(context).clear() + SpeechAudioCache(context, AudioCacheTrack.Translation).clear() + clearOldSessions(context)
 
     fun clearOldSessions(context: Context): Long = leftovers(context).sumOf { file ->
         val bytes = file.length()
