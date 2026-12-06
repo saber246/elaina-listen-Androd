@@ -247,8 +247,13 @@ class StagePlaybackTest {
                 instrumentation.runOnMainSync {
                     reader.playTranslation(plan, translated, 0, 0, alignPlayback = true)
                     assertNull(reader.state.value.subtitle)
-                    reader.selectVoice(Voice.AzureYunxi)
                 }
+                await { reader.state.value.subtitle == "译文二。" }
+                assertEquals(Voice.AzureXiaoxiao, reader.state.value.voice)
+                instrumentation.runOnMainSync { reader.selectVoice(Voice.AzureYunxi) }
+                await { reader.state.value.subtitle == "译文二。" }
+                assertEquals(Voice.AzureYunxi, reader.state.value.voice)
+                instrumentation.runOnMainSync { reader.selectVoice(Voice.Matcha) }
                 await { reader.state.value.subtitle == "译文二。" }
                 assertEquals(listOf("译文二。"), offline.toList())
                 assertEquals(Voice.Matcha, reader.state.value.voice)

@@ -201,7 +201,7 @@ internal fun PlayerPage(
                     "voice" -> {
                         Text(stringResource(R.string.player_voice), style = MaterialTheme.typography.titleMedium)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Voice.entries.filter { state.translationId == null || it.isOffline }.forEach { voice ->
+                            Voice.entries.forEach { voice ->
                                 FilterChip(state.voice == voice, { reading.selectVoice(voice) },
                                     label = { Text(stringResource(voice.label)) }, colors = themedFilterChipColors(),
                                     modifier = Modifier.testTag("player-voice-" + voice.id))

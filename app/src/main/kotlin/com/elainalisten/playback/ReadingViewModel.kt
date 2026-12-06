@@ -369,7 +369,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         } else cancelPageTurn()
         showArticle(plan.article)
         startChapter(article, saved?.chapter ?: initialChapter, saved?.paragraph ?: initialParagraph,
-            Voice.Matcha, translation.id, saved, segmentLength = saved?.segmentLength ?: length, translation = translation)
+            Voice.AzureXiaoxiao, translation.id, saved, segmentLength = saved?.segmentLength ?: length, translation = translation)
         startService()
     }
 
@@ -380,7 +380,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
             if (track.chapter != null && index != track.chapter) return
             checkpoint()
             cancelPageTurn()
-            startChapter(translatedReading.article, track.translatedChapter(index), 0, Voice.Matcha,
+            startChapter(translatedReading.article, track.translatedChapter(index), 0, translatedReading.voice,
                 track.id, segmentLength = translatedReading.segmentLength, translation = track)
             startService()
             return
@@ -399,7 +399,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
 
     fun selectVoice(voice: Voice) {
         val reading = active ?: return
-        if (state.value.voice == voice || reading.translation != null) return
+        if (state.value.voice == voice) return
         cancelPageTurn()
         val offset = player.currentMediaItemIndex.coerceIn(0, packets.lastIndex.coerceAtLeast(0))
         val fraction = packets.getOrNull(offset)?.let { player.currentPosition.toDouble() / it.durationMs } ?: 0.0
@@ -413,7 +413,9 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
             initialOffsetMs = 0,
             positionBase = reading.positionBase + (packets.getOrNull(offset)?.startMs ?: 0L),
         )
-        begin(next, state.value.playRequested)
+        val autoplay = state.value.playRequested ||
+            (reading.translation != null && voice.isOffline && state.value.azureProblem != null)
+        begin(next, autoplay)
         if (state.value.playRequested) startService()
         checkpoint()
     }
@@ -1555,7 +1557,8 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
             val speed = saved.speed.coerceIn(0.8f, 2.5f)
             player.setPlaybackSpeed(speed)
             mutableState.update { it.copy(speed = speed) }
-            startChapter(translated, saved.chapter, saved.paragraph, Voice.Matcha, track.id, saved, translation = track)
+            startChapter(translated, saved.chapter, saved.paragraph, Voice.fromId(saved.voiceId),
+                track.id, saved, translation = track)
             startService()
             return true
         }
