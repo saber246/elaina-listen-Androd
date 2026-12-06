@@ -77,13 +77,15 @@
     <string name="nav_favorites">喜欢的作品</string>
     <string name="home_favorites">喜欢</string>
     <string name="favorites_add">添加至喜欢</string>
+    <string name="library_like_series">整套系列加入喜欢</string>
+    <string name="library_like_series_result">已加入喜欢 %1$d 章，已有 %2$d 章，未能加入 %3$d 章。</string>
+    <string name="library_like_series_failed">未能完成系列添加。重试时会跳过已加入喜欢的章节。</string>
     <string name="favorites_remove">取消喜欢</string>
     <string name="favorites_empty">在收藏作品的菜单中点「添加至喜欢」，即可在这里查看。</string>
     <string name="favorites_unlistened">未收听</string>
     <string name="favorites_listened">已听完</string>
     <string name="library_unfinished">未听完</string>
     <string name="library_series_latest">收听到第 %1$d 章</string>
-    <string name="library_remove_series">删除系列</string>
     <string name="library_download_audio">下载离线音频</string>
     <string name="library_download_series">下载整套系列</string>
     <string name="library_queue_series">整套加入听单</string>
@@ -92,7 +94,7 @@
     <string name="library_series_download_progress">共 %1$d 章 · 已完成 %2$d · 已跳过 %3$d · 待重试 %4$d</string>
     <string name="library_series_download_current">正在处理第 %1$d 章 · %2$s</string>
     <string name="library_series_download_retry">重试未完成章节</string>
-    <string name="library_remove_series_message">移除「%1$s」的系列收藏？收听进度、听单和喜欢会保留。</string>
+    <string name="library_remove_series_message">移除「%1$s」的系列收藏？收听进度、听单、喜欢和下载音频会保留。</string>
     <string name="favorites_under_minute">听到不足 1 分钟</string>
     <string name="favorites_listened_minutes">听到 %1$d 分钟</string>
     <string name="favorites_chapter_progress">第 %1$d 章 · %2$s</string>
@@ -178,7 +180,8 @@
     <string name="download_cancel">取消下载</string>
     <string name="download_resume">继续下载</string>
     <string name="download_delete">删除下载</string>
-    <string name="download_delete_message">删除「%1$s」的下载文件？</string>
+    <string name="download_delete_message">删除「%1$s」的下载文件？作品记录和收听进度会保留。</string>
+    <string name="download_series_complete">已完成 %1$d/%2$d 个下载</string>
     <string name="article_read_paragraph">从此处开始朗读</string>
     <string name="dismiss">关闭</string>
     <string name="player_empty">暂无播放内容，请从浏览器提取正文或粘贴文字</string>

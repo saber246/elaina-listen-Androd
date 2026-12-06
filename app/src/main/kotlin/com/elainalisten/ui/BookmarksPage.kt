@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,7 +62,7 @@ internal fun BookmarksPage(
     onSetLiked: (Bookmark, Boolean) -> Unit,
     onDownload: (Bookmark) -> Unit,
     onQueueSeries: (PixivCatalog) -> Unit,
-    onSaveSeries: (PixivCatalog) -> Unit,
+    onLikeSeries: (PixivCatalog) -> Unit,
     onDownloadSeries: (PixivCatalog) -> Unit,
     onRecommendations: () -> Unit,
 ) {
@@ -211,10 +210,10 @@ internal fun BookmarksPage(
                     }) + (heard?.let { " · " + stringResource(R.string.library_series_latest, it) } ?: "")) {
                     LibraryCardMenu("bookmark-series-actions-${catalog.id}",
                         LibraryMenuAction(R.string.library_queue_series, enabled = catalog.entries.isNotEmpty()) { onQueueSeries(catalog) },
-                        LibraryMenuAction(R.string.library_save_series, enabled = catalog.entries.isNotEmpty()) { onSaveSeries(catalog) },
+                        LibraryMenuAction(R.string.bookmarks_remove) { removingSeries = catalog to seriesIds },
+                        LibraryMenuAction(R.string.library_like_series, enabled = catalog.entries.isNotEmpty()) { onLikeSeries(catalog) },
                         LibraryMenuAction(R.string.library_download_series, enabled = catalog.entries.isNotEmpty()) { onDownloadSeries(catalog) },
                         LibraryMenuAction(R.string.folder_move, enabled = seriesIds.isNotEmpty()) { moving = seriesIds },
-                        LibraryMenuAction(R.string.library_remove_series) { removingSeries = catalog to seriesIds },
                         *failureAction)
                 }
             }
@@ -244,7 +243,7 @@ internal fun BookmarksPage(
         }
     }
     removingSeries?.let { (catalog, ids) ->
-        ConfirmRemoval(R.string.library_remove_series, stringResource(R.string.library_remove_series_message, catalog.title),
+        ConfirmRemoval(R.string.bookmarks_remove, stringResource(R.string.library_remove_series_message, catalog.title),
             onDismiss = { removingSeries = null }) {
             reading.removeSavedSeries(catalog.id, ids)
             removingSeries = null
@@ -334,17 +333,8 @@ private fun BookmarkCard(
         LibraryCard(title, count, bookmark.coverUrl, bookmark.coverAttemptedAt, onClick = onResume,
             modifier = card, savedSource = bookmark.url, status = listeningStatus(progress), menu = menu)
     } else {
-        OutlinedCard(onClick = onResume, modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp).then(card)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(start = 12.dp, top = 8.dp, bottom = 8.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(characterCountLabel(count), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(listeningStatus(progress), style = MaterialTheme.typography.bodySmall)
-                }
-                menu()
-            }
-        }
+        LibraryEpisodeCard(title, count, onResume, card,
+            details = { Text(listeningStatus(progress), style = MaterialTheme.typography.bodySmall) }, menu = menu)
     }
 }
 

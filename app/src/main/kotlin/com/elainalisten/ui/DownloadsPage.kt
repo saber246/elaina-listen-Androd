@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -31,6 +32,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.elainalisten.R
+import com.elainalisten.article.PixivNovel
+import com.elainalisten.article.PixivSeries
 import com.elainalisten.article.ReadableArticle
 import com.elainalisten.data.PixivCatalog
 import com.elainalisten.tts.AzureDownloads
@@ -131,6 +134,7 @@ internal fun SeriesDownloadDialog(
 @Composable
 internal fun DownloadsPage(
     downloads: AzureDownloads,
+    catalogs: Map<String, PixivCatalog>,
     onPlay: (String) -> Unit,
     onOriginal: (String) -> Unit,
 ) {
@@ -141,6 +145,36 @@ internal fun DownloadsPage(
     val busy = items.any(DownloadItem::downloading) || series?.running == true
     var deleting by remember { mutableStateOf<DownloadItem?>(null) }
     var confirmRetry by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val catalogEpisodes = remember(catalogs) {
+        catalogs.values.flatMap { catalog ->
+            catalog.entries.map { it.id to PixivSeries(catalog.id, catalog.title, null, it.number) }
+        }.toMap()
+    }
+    val memberships = remember(items, catalogEpisodes) {
+        items.associate { item ->
+            item.id to (catalogEpisodes[PixivNovel.novelId(item.sourceUrl)] ?: item.series)
+        }
+    }
+    val groups = items.groupBy { memberships[it.id]?.id }
+    val downloadCard: @Composable (DownloadItem, PixivSeries?) -> Unit = { item, episode ->
+        val primary = { if (item.complete) onPlay(item.id) else onOriginal(item.id) }
+        val details: @Composable () -> Unit = {
+            DownloadDetails(item, busy, series?.running == true,
+                onPlay = { onPlay(item.id) }, onOriginal = { onOriginal(item.id) },
+                onCancel = { downloads.cancel(item.id) }, onResume = { downloads.resume(item.id) },
+                onDelete = { deleting = item })
+        }
+        val number = episode?.number
+        val count = item.characterCount?.toLong()
+        if (episode == null) {
+            LibraryCard(item.title, count, null, null, primary, savedSource = item.sourceUrl,
+                details = { Column(Modifier.padding(horizontal = 14.dp)) { details() } }, menu = {})
+        } else {
+            val title = if (number == null) item.title else stringResource(R.string.series_episode_title, number, item.title)
+            LibraryEpisodeCard(title, count, primary, details = details, menu = {})
+        }
+    }
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(20.dp),
@@ -178,49 +212,30 @@ internal fun DownloadsPage(
                 }
             }
         }
-        items(items, key = DownloadItem::id) { item ->
-            OutlinedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(item.title, style = MaterialTheme.typography.titleMedium)
-                    Text(stringResource(R.string.download_item_voice_size, stringResource(item.voice.label),
-                        Formatter.formatShortFileSize(context, item.bytes)))
-                    val status = when {
-                        item.complete -> R.string.download_complete
-                        item.downloading -> R.string.download_active
-                        item.failure != null -> R.string.download_failed
-                        else -> R.string.download_paused
-                    }
-                    Text(stringResource(status, item.ready, item.total))
-                    if (item.downloading) {
-                        LinearProgressIndicator(progress = { item.ready.toFloat() / item.total }, Modifier.fillMaxWidth())
-                    }
-                    item.failure?.let { failure ->
-                        val speech = failure.speech
-                        val reason = when {
-                            speech == null -> stringResource(R.string.download_storage_error)
-                            speech.httpStatus != null -> stringResource(R.string.azure_test_http_error, speech.httpStatus)
-                            else -> stringResource(speech.detail?.message ?: speech.reason.message)
-                        }
-                        Text(reason, color = MaterialTheme.colorScheme.error)
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        when {
-                            item.complete -> Button(onClick = { onPlay(item.id) }) {
-                                Text(stringResource(R.string.download_play))
-                            }
-                            item.downloading -> TextButton(onClick = { downloads.cancel(item.id) }, enabled = series?.running != true) {
-                                Text(stringResource(R.string.download_cancel))
-                            }
-                            else -> Button(onClick = { downloads.resume(item.id) }, enabled = !busy) {
-                                Text(stringResource(R.string.download_resume))
-                            }
-                        }
-                        TextButton(onClick = { onOriginal(item.id) }) { Text(stringResource(R.string.read_original)) }
-                        TextButton(onClick = { deleting = item }, enabled = !item.downloading) {
-                            Text(stringResource(R.string.download_delete))
-                        }
-                    }
-                }
+        val shown = mutableSetOf<String>()
+        for (download in items) {
+            val episode = memberships[download.id]
+            if (episode == null) {
+                item(key = download.id) { downloadCard(download, null) }
+                continue
+            }
+            if (!shown.add(episode.id)) continue
+            val chapters = groups[episode.id].orEmpty()
+                .sortedBy { memberships[it.id]?.number ?: Int.MAX_VALUE }
+            val open = episode.id in expanded
+            item(key = "download-series-${episode.id}") {
+                val cover = chapters.firstOrNull { it.sourceUrl != null }
+                val works = chapters.distinctBy { PixivNovel.novelId(it.sourceUrl) ?: it.id }
+                LibraryCard(episode.title, works.sumOf { it.characterCount?.toLong() ?: 0L }, null, null,
+                    onClick = {
+                        expanded = ArrayList(if (open) expanded - episode.id else expanded + episode.id)
+                    }, savedSource = cover?.sourceUrl,
+                    seriesDetails = stringResource(R.string.series_saved_episode_count, works.size),
+                    status = stringResource(R.string.download_series_complete, chapters.count(DownloadItem::complete), chapters.size),
+                    menu = {})
+            }
+            if (open) {
+                items(chapters, key = DownloadItem::id) { downloadCard(it, memberships[it.id]) }
             }
         }
     }
@@ -238,19 +253,58 @@ internal fun DownloadsPage(
         )
     }
     deleting?.let { item ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text(stringResource(R.string.download_delete)) },
-            text = { Text(stringResource(R.string.download_delete_message, item.title)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    downloads.delete(item.id)
-                    deleting = null
-                }) {
-                    Text(stringResource(R.string.download_delete))
+        ConfirmRemoval(R.string.download_delete, stringResource(R.string.download_delete_message, item.title),
+            onDismiss = { deleting = null }) {
+            downloads.delete(item.id)
+            deleting = null
+        }
+    }
+}
+
+@Composable
+private fun DownloadDetails(
+    item: DownloadItem, busy: Boolean, seriesRunning: Boolean,
+    onPlay: () -> Unit, onOriginal: () -> Unit, onCancel: () -> Unit, onResume: () -> Unit, onDelete: () -> Unit,
+) {
+    val context = LocalContext.current
+    Column(Modifier.padding(top = 6.dp, end = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.download_item_voice_size, stringResource(item.voice.label),
+            Formatter.formatShortFileSize(context, item.bytes)))
+        val status = when {
+            item.complete -> R.string.download_complete
+            item.downloading -> R.string.download_active
+            item.failure != null -> R.string.download_failed
+            else -> R.string.download_paused
+        }
+        Text(stringResource(status, item.ready, item.total))
+        if (item.downloading) {
+            LinearProgressIndicator(progress = { item.ready.toFloat() / item.total }, Modifier.fillMaxWidth())
+        }
+        item.failure?.let { failure ->
+            val speech = failure.speech
+            val reason = when {
+                speech == null -> stringResource(R.string.download_storage_error)
+                speech.httpStatus != null -> stringResource(R.string.azure_test_http_error, speech.httpStatus)
+                else -> stringResource(speech.detail?.message ?: speech.reason.message)
+            }
+            Text(reason, color = MaterialTheme.colorScheme.error)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            when {
+                item.complete -> Button(onClick = onPlay) {
+                    Text(stringResource(R.string.download_play))
                 }
-            },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.dismiss)) } },
-        )
+                item.downloading -> TextButton(onClick = onCancel, enabled = !seriesRunning) {
+                    Text(stringResource(R.string.download_cancel))
+                }
+                else -> Button(onClick = onResume, enabled = !busy) {
+                    Text(stringResource(R.string.download_resume))
+                }
+            }
+            TextButton(onClick = onOriginal) { Text(stringResource(R.string.read_original)) }
+            TextButton(onClick = onDelete, enabled = !item.downloading) {
+                Text(stringResource(R.string.download_delete))
+            }
+        }
     }
 }

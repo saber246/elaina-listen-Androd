@@ -113,6 +113,7 @@ internal fun ElainaApp(
     var seriesDownloadRequest by remember { mutableStateOf<PixivCatalog?>(null) }
     var importSeriesId by rememberSaveable { mutableStateOf<String?>(null) }
     var joiningSeries by remember { mutableStateOf(emptySet<String>()) }
+    var likingSeries by remember { mutableStateOf(emptySet<String>()) }
     val catalogs by reading.catalogs.collectAsStateWithLifecycle()
     val imports by reading.seriesImports.collectAsStateWithLifecycle()
     val allBookmarks by reading.bookmarks.collectAsStateWithLifecycle()
@@ -558,7 +559,7 @@ internal fun ElainaApp(
                 })
             }
             composable(Destination.Downloads.route) {
-                DownloadsPage(reading.downloads, onPlay = { id ->
+                DownloadsPage(reading.downloads, catalogs, onPlay = { id ->
                     scope.launch {
                         reading.downloads.article(id)?.let { content ->
                             reading.playDownloaded(content)
@@ -654,7 +655,24 @@ internal fun ElainaApp(
                     onShowFailures = { importSeriesId = it },
                     onDownload = { bookmark -> downloadRequest = runCatching(bookmark::readArticle).getOrNull() },
                     onQueueSeries = { enqueueSeries(it.id) },
-                    onSaveSeries = { saveSeries(it.id) },
+                    onLikeSeries = { catalog ->
+                        if (catalog.id !in likingSeries) {
+                            likingSeries = likingSeries + catalog.id
+                            scope.launch {
+                                try {
+                                    val (added, skipped, unavailable) = reading.likeSeries(catalog)
+                                    snackbar.showSnackbar(resources.getString(R.string.library_like_series_result,
+                                        added, skipped, unavailable))
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    snackbar.showSnackbar(resources.getString(R.string.library_like_series_failed))
+                                } finally {
+                                    likingSeries = likingSeries - catalog.id
+                                }
+                            }
+                        }
+                    },
                     onDownloadSeries = { seriesDownloadRequest = it },
                     onRecommendations = { open(Destination.Recommendations) },
                     onSetLiked = reading::setBookmarkLiked,

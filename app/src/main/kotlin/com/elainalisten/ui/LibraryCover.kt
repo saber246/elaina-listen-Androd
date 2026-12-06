@@ -69,6 +69,7 @@ internal fun LibraryCard(
     seriesDetails: String? = null,
     savedSource: String? = null,
     status: String? = null,
+    details: @Composable () -> Unit = {},
     menu: @Composable () -> Unit,
 ) {
     OutlinedCard(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth()) {
@@ -94,6 +95,29 @@ internal fun LibraryCard(
                 }
             }
             Box(Modifier.align(Alignment.TopEnd)) { menu() }
+        }
+        details()
+    }
+}
+
+@Composable
+internal fun LibraryEpisodeCard(
+    title: String,
+    count: Long?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    details: @Composable () -> Unit = {},
+    menu: @Composable () -> Unit,
+) {
+    OutlinedCard(onClick = onClick, modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp).then(modifier)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(start = 12.dp, top = 8.dp, bottom = 8.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(characterCountLabel(count), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                details()
+            }
+            menu()
         }
     }
 }

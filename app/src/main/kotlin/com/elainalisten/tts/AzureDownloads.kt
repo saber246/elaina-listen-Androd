@@ -2,6 +2,7 @@ package com.elainalisten.tts
 
 import android.content.Context
 import com.elainalisten.article.ReadableArticle
+import com.elainalisten.article.PixivSeries
 import com.elainalisten.article.PixivEntry
 import com.elainalisten.article.PixivNovel
 import com.elainalisten.data.Bookmark
@@ -35,6 +36,9 @@ internal data class DownloadItem(
     val total: Int,
     val downloading: Boolean,
     val failure: DownloadFailure? = null,
+    val sourceUrl: String? = null,
+    val series: PixivSeries? = null,
+    val characterCount: Int? = null,
 ) {
     val complete: Boolean get() = ready == total
 }
@@ -280,9 +284,10 @@ internal class AzureDownloads(
 
     private fun publish() {
         mutableItems.value = archives.values.map { archive ->
-            DownloadItem(archive.id, archive.content.article.title, archive.content.voice,
+            val article = archive.content.article
+            DownloadItem(archive.id, article.title, archive.content.voice,
                 archive.file.length(), archive.records.size, archive.total, running?.first == archive.id,
-                failures[archive.id])
+                failures[archive.id], article.sourceUrl, article.pixivSeries, archive.characterCount)
         }
     }
 
@@ -297,6 +302,7 @@ internal class AzureDownloads(
         private val chapterStarts: List<Int>,
     ) {
         val id: String get() = file.nameWithoutExtension
+        val characterCount = content.article.characterCount
         val records = mutableListOf<Record>()
         val total: Int get() = chapterStarts.last()
         val complete: Boolean get() = records.size == total

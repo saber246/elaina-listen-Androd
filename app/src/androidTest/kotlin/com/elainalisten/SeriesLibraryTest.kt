@@ -287,8 +287,8 @@ class SeriesLibraryTest {
             list.performScrollToNode(hasTestTag(seriesTag))
             compose.onNodeWithTag("bookmark-series-actions-$series").performClick()
             compose.onNodeWithText(text(R.string.library_download_series)).assertIsEnabled()
-            compose.onNodeWithText(text(R.string.library_remove_series)).performClick()
-            compose.onNode(hasText(text(R.string.library_remove_series)) and hasClickAction()).performClick()
+            compose.onNodeWithText(text(R.string.bookmarks_remove)).performClick()
+            compose.onNode(hasText(text(R.string.bookmarks_remove)) and hasClickAction()).performClick()
             compose.waitUntil(timeoutMillis = 10_000) {
                 reader.bookmarks.value.none { PixivNovel.novelId(it.url) in setOf(firstId, secondId, tenthId) }
             }

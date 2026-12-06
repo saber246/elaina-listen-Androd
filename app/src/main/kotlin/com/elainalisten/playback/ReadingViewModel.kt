@@ -21,6 +21,7 @@ import com.elainalisten.ElainaApplication
 import com.elainalisten.R
 import com.elainalisten.article.ArticleExtractor
 import com.elainalisten.article.PageContent
+import com.elainalisten.article.PixivEntry
 import com.elainalisten.article.PixivNovel
 import com.elainalisten.article.PixivSeries
 import com.elainalisten.article.ReadableArticle
@@ -1032,6 +1033,41 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                 }
             }
         }
+    }
+
+    suspend fun likeSeries(catalog: PixivCatalog): Triple<Int, Int, Int> {
+        var added = 0
+        var skipped = 0
+        var unavailable = 0
+        for (entry in catalog.entries.distinctBy(PixivEntry::id)) {
+            val url = PixivNovel.url(entry.id)
+            val id = Bookmark.idForUrl(url)
+            val key = Bookmark.workKey(id, url)
+            if (bookmarkDao.findFavorite(key) != null) {
+                skipped++
+                continue
+            }
+            val saved = findExistingBookmark(id, url)
+            val article = if (saved == null && entry.available) {
+                withTimeoutOrNull(30_000) { loadPixiv(entry.id) }?.takeUnless { it.incomplete }
+            } else null
+            val favorite = saved ?: article?.let {
+                val encoded = withContext(Dispatchers.Default) { Bookmark.encodeArticle(it) }
+                Bookmark(id, it.title, url, encoded, 0, 0, 0, 0, 0, Voice.default.id, 1f, 0,
+                    characterCount = it.characterCount)
+            }
+            bookmarkWrite.withLock {
+                when {
+                    bookmarkDao.findFavorite(key) != null -> skipped++
+                    favorite == null -> unavailable++
+                    else -> {
+                        bookmarkDao.saveFavorite(FavoriteWork(key, favorite.copy(likedAt = System.currentTimeMillis())))
+                        added++
+                    }
+                }
+            }
+        }
+        return Triple(added, skipped, unavailable)
     }
 
     suspend fun findBookmark(id: String): Bookmark? = bookmarkDao.find(id)?.takeUnless(Bookmark::isWebsite)
