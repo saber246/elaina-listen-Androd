@@ -301,6 +301,10 @@
     <string name="bookmark_display_name">显示名称</string>
     <string name="bookmarks_resume">继续听书</string>
     <string name="bookmarks_remove">删除收藏</string>
+    <string name="player_subtitle_settings">字幕设置</string>
+    <string name="player_subtitle_enabled">显示 App 内字幕</string>
+    <string name="player_subtitle_locked">锁定字幕位置</string>
+    <string name="player_subtitle_hint">解锁后可以拖动字幕。锁定后可随时在这里解锁。</string>
     <string name="bookmark_position">第 %1$d 章 · 第 %2$d 段</string>
     <string name="mcp_title">MCP 连接</string>
     <string name="mcp_description">通过 USB 调试连接电脑上的 MCP 客户端。只勾选愿意共享的权限。启用后，持有令牌的客户端能使用这些权限。</string>

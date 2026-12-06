@@ -3,6 +3,7 @@ package com.elainalisten.ui
 import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -74,6 +75,7 @@ internal fun PlayerPage(
     onOpenAzure: () -> Unit,
 ) {
     val state by reading.state.collectAsStateWithLifecycle()
+    val subtitles by reading.subtitles.collectAsStateWithLifecycle()
     val article = state.article
     if (article == null) {
         val resume by reading.resume.collectAsStateWithLifecycle()
@@ -104,6 +106,7 @@ internal fun PlayerPage(
     val cover = storedCover ?: preview?.takeIf { it.first == source }?.second
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var chaptersOpen by rememberSaveable(state.bookmarkId) { mutableStateOf(false) }
+    var subtitleSettingsOpen by rememberSaveable { mutableStateOf(false) }
     val chapter = article.chapters[state.chapterIndex]
     val primary = when (state.problem) {
         ReadingProblem.NextPage, ReadingProblem.PixivSeries -> onOpenBrowser
@@ -118,49 +121,59 @@ internal fun PlayerPage(
         val gutter = if (maxWidth < 360.dp) 12.dp else 20.dp
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             val content = if (pinned) Modifier.weight(1f) else Modifier.fillMaxSize()
-            Column(
-                content.fillMaxWidth().verticalScroll(scroll).testTag("player-details-scroll"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                if (!pinned) {
-                    PlaybackDock(state, primary, reading::seekTo, reading::seekBy, compact = true)
-                }
+            Box(content.fillMaxWidth()) {
                 Column(
-                    Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = gutter, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    Modifier.fillMaxSize().verticalScroll(scroll).testTag("player-details-scroll"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    if (landscape) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            CoverImage(cover?.coverUrl, cover?.coverAttemptedAt, Modifier.size(64.dp, 86.dp).testTag("player-cover"))
-                            PlayerTitle(article.title, state, Modifier.weight(1f))
+                    if (!pinned) {
+                        PlaybackDock(state, primary, reading::seekTo, reading::seekBy, compact = true)
+                    }
+                    Column(
+                        Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = gutter, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (landscape) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                CoverImage(cover?.coverUrl, cover?.coverAttemptedAt, Modifier.size(64.dp, 86.dp).testTag("player-cover"))
+                                PlayerTitle(article.title, state, Modifier.weight(1f))
+                            }
+                        } else {
+                            CoverImage(cover?.coverUrl, cover?.coverAttemptedAt,
+                                Modifier.align(Alignment.CenterHorizontally).size(180.dp, 240.dp).testTag("player-cover"))
+                            PlayerTitle(article.title, state)
                         }
-                    } else {
-                        CoverImage(cover?.coverUrl, cover?.coverAttemptedAt,
-                            Modifier.align(Alignment.CenterHorizontally).size(180.dp, 240.dp).testTag("player-cover"))
-                        PlayerTitle(article.title, state)
-                    }
-                    if (state.azureProblem == AzureSpeechException.Reason.Credentials) {
-                        TextButton(onClick = onOpenAzure) { Text(stringResource(R.string.azure_title)) }
-                    }
-                    OriginalCard(article, onReadOriginal)
-                    EstimateCard(state)
-                    SleepTimerCard(reading)
-                    if (article.incomplete) {
-                        Text(stringResource(R.string.pixiv_partial), color = MaterialTheme.colorScheme.error)
-                    } else {
-                        val actions = libraryActions(article, work)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            listOfNotNull(actions.save, actions.queue, actions.seriesSave, actions.seriesQueue)
-                                .forEach { LibraryActionButton(it, primary = it == actions.queue) }
+                        TextButton(onClick = { subtitleSettingsOpen = true }, modifier = Modifier.testTag("player-subtitle-settings")) {
+                            Text(stringResource(R.string.player_subtitle_settings))
                         }
+                        if (state.azureProblem == AzureSpeechException.Reason.Credentials) {
+                            TextButton(onClick = onOpenAzure) { Text(stringResource(R.string.azure_title)) }
+                        }
+                        OriginalCard(article, onReadOriginal)
+                        EstimateCard(state)
+                        SleepTimerCard(reading)
+                        if (article.incomplete) {
+                            Text(stringResource(R.string.pixiv_partial), color = MaterialTheme.colorScheme.error)
+                        } else {
+                            val actions = libraryActions(article, work)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                listOfNotNull(actions.save, actions.queue, actions.seriesSave, actions.seriesQueue)
+                                    .forEach { LibraryActionButton(it, primary = it == actions.queue) }
+                            }
+                        }
+                        PlaybackOptions(state, chapter, reading, onChapters = { chaptersOpen = true })
                     }
-                    PlaybackOptions(state, chapter, reading, onChapters = { chaptersOpen = true })
                 }
+                if (subtitles.enabled) PlayerSubtitle(state.subtitle, subtitles.locked, Modifier.matchParentSize())
             }
             if (pinned) {
                 PlaybackDock(state, primary, reading::seekTo, reading::seekBy)
             }
         }
+    }
+    if (subtitleSettingsOpen) {
+        SubtitleSettingsDialog(subtitles, reading::setSubtitlesEnabled, reading::setSubtitlesLocked,
+            onDismiss = { subtitleSettingsOpen = false })
     }
     if (chaptersOpen) {
         ChapterPicker(

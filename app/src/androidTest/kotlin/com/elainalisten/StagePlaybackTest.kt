@@ -189,6 +189,43 @@ class StagePlaybackTest {
     }
 
     @Test
+    fun subtitlesFollowSeeksAndClearWhileANewChapterLoads() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val testApp = app as PlaybackTestApplication
+            val reader = app.reading
+            val first = "字幕的第一段。"
+            val second = "字幕的第二段。"
+            val next = "新章节的字幕。"
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val article = ReadableArticle("字幕定位", null, listOf(
+                Chapter("第一章", listOf(first, second)), Chapter("第二章", listOf(next)),
+            ))
+            testApp.azureSpeechOverride = { text ->
+                if (text == next) gate.await()
+                SpeechAudio(FloatArray(120_000), 24_000)
+            }
+            try {
+                instrumentation.runOnMainSync { reader.playArticle(article, voice = Voice.AzureXiaoxiao) }
+                await { reader.state.value.subtitle == first && reader.state.value.readyParts == 2 }
+                instrumentation.runOnMainSync { reader.seekTo(6_000) }
+                await { reader.state.value.subtitle == second }
+                instrumentation.runOnMainSync { reader.seekTo(0) }
+                await { reader.state.value.subtitle == first }
+                instrumentation.runOnMainSync {
+                    reader.selectChapter(1)
+                    assertNull(reader.state.value.subtitle)
+                }
+                gate.complete(Unit)
+                await { reader.state.value.subtitle == next }
+            } finally {
+                gate.complete(Unit)
+                instrumentation.runOnMainSync { reader.pause() }
+                testApp.azureSpeechOverride = null
+            }
+        }
+    }
+
+    @Test
     fun continuousReadingAndManualNavigationCancelPendingTurn() {
         ActivityScenario.launch(MainActivity::class.java).use {
             val reader = app.reading

@@ -80,6 +80,7 @@ internal enum class ReadingProblem { Synthesis, Playback, NextPage, Queue, Pixiv
 internal data class SeriesImportProgress(val saved: Int, val total: Int, val added: Int)
 internal data class MatchaNotice(val paragraph: Int, val sentence: Int, val reason: MatchaSentenceFailure)
 internal data class AzureSkipNotice(val part: Int, val error: AzureSpeechException)
+internal data class SubtitleSettings(val enabled: Boolean, val locked: Boolean)
 
 internal data class ReadingState(
     val article: ReadableArticle? = null,
@@ -93,6 +94,7 @@ internal data class ReadingState(
     val totalParts: Int = 0,
     val paragraphIndex: Int = 0,
     val sentenceRange: IntRange? = null,
+    val subtitle: String? = null,
     val positionMs: Long = 0,
     val readyDurationMs: Long = 0,
     val estimatedTotalMs: Long = 0,
@@ -129,6 +131,10 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
     val workProgress = progressDao.observe().map { rows -> rows.associateBy(WorkProgress::workKey) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
     private val settings = application.getSharedPreferences("reading", android.content.Context.MODE_PRIVATE)
+    private val mutableSubtitles = MutableStateFlow(
+        SubtitleSettings(settings.getBoolean("subtitles_enabled", false), settings.getBoolean("subtitles_locked", false)),
+    )
+    val subtitles = mutableSubtitles.asStateFlow()
     val folders = bookmarkDao.observeFolders().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val resume = bookmarkDao.observeResume().stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val queue = queueDao.observe().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -378,6 +384,16 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         settings.edit { putBoolean("muted", mute) }
     }
 
+    fun setSubtitlesEnabled(enabled: Boolean) {
+        mutableSubtitles.update { it.copy(enabled = enabled) }
+        settings.edit { putBoolean("subtitles_enabled", enabled) }
+    }
+
+    fun setSubtitlesLocked(locked: Boolean) {
+        mutableSubtitles.update { it.copy(locked = locked) }
+        settings.edit { putBoolean("subtitles_locked", locked) }
+    }
+
     fun setSleepTimer(minutes: Int, extend: Boolean = false) {
         val now = SystemClock.elapsedRealtime()
         val base = if (extend) sleepDeadlineMs.coerceAtLeast(now) else now
@@ -560,6 +576,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                                     }
                                 }
                             } else {
+                                var spoken = part.text.codePoints().anyMatch(Character::isLetterOrDigit)
                                 val audio = reading.azureRecovery.synthesize(
                                     part.text,
                                     wait = { waitMs ->
@@ -569,6 +586,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                                         }
                                     },
                                     onSkipped = { error ->
+                                        spoken = false
                                         android.util.Log.w("AzurePlayback",
                                             "Skipped segment ${partIndex + 1}: reason=${error.reason}, status=${error.httpStatus}, detail=${error.detail}")
                                         withContext(Dispatchers.Main.immediate) {
@@ -582,7 +600,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                                         ?: if (reading.downloadOnly) throw IOException("Downloaded audio unavailable")
                                         else synthesize(part.text)
                                 }
-                                audio to estimatedSentenceCues(part, audio.durationMs)
+                                audio to estimatedSentenceCues(part, audio.durationMs, part.text.takeIf { spoken })
                             }
                             val bytes = audio.toWavBytes()
                             val offset = output.filePointer
@@ -642,7 +660,8 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         val samples = FloatArray(sizes.sum())
         var offsetSamples = 0
         val cues = clips.mapIndexed { index, clip ->
-            val cue = SentenceCue(offsetSamples * 1_000L / sampleRate, part.sentences[index].range)
+            val sentence = part.sentences[index]
+            val cue = SentenceCue(offsetSamples * 1_000L / sampleRate, sentence.range, sentence.text.takeIf { clip != null })
             if (clip != null) {
                 check(sampleRate == clip.sampleRateHz)
                 clip.samples.copyInto(samples, offsetSamples)
@@ -653,12 +672,12 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         return SpeechAudio(samples, sampleRate) to cues
     }
 
-    private fun estimatedSentenceCues(part: Part, durationMs: Long): List<SentenceCue> {
+    private fun estimatedSentenceCues(part: Part, durationMs: Long, subtitle: String?): List<SentenceCue> {
         val weights = part.sentences.map { SpeechText.estimateMs(it.text).coerceAtLeast(1) }
         val total = weights.sum()
         var elapsedWeight = 0L
         return part.sentences.mapIndexed { index, sentence ->
-            SentenceCue(durationMs * elapsedWeight / total, sentence.range)
+            SentenceCue(durationMs * elapsedWeight / total, sentence.range, subtitle)
                 .also { elapsedWeight += weights[index] }
         }
     }
@@ -697,12 +716,14 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         val packet = packets.getOrNull(index)
         val offset = player.currentPosition.coerceIn(0L, packet?.durationMs ?: 0L)
         val position = (packet?.startMs ?: 0L) + offset
-        val sentence = packet?.cues?.lastOrNull { it.startMs <= offset }?.range ?: part.sentences.first().range
+        val cue = packet?.cues?.lastOrNull { it.startMs <= offset }
+        val sentence = cue?.range ?: part.sentences.first().range
         mutableState.update { current ->
             current.copy(
                 positionMs = position,
                 paragraphIndex = part.paragraph,
                 sentenceRange = sentence,
+                subtitle = cue?.subtitle.takeIf { player.playbackState == Player.STATE_READY },
                 playing = player.isPlaying,
                 playRequested = player.playWhenReady &&
                     (player.playbackState != Player.STATE_ENDED || current.generating || current.turningPage),
@@ -1533,7 +1554,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
     }
 
     private data class SentenceSlice(val range: IntRange, val text: String, val index: Int)
-    private data class SentenceCue(val startMs: Long, val range: IntRange)
+    private data class SentenceCue(val startMs: Long, val range: IntRange, val subtitle: String?)
     private data class Part(val paragraph: Int, val text: String, val sentences: List<SentenceSlice>)
     private data class Packet(val startMs: Long, val durationMs: Long, val endByte: Long, val cues: List<SentenceCue>)
     private data class Reading(
