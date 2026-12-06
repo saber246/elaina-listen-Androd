@@ -83,7 +83,34 @@ internal enum class ReadingProblem { Synthesis, Playback, NextPage, Queue, Pixiv
 internal data class SeriesImportProgress(val saved: Int, val total: Int, val added: Int)
 internal data class MatchaNotice(val paragraph: Int, val sentence: Int, val reason: MatchaSentenceFailure)
 internal data class AzureSkipNotice(val part: Int, val error: AzureSpeechException)
-internal data class SubtitleSettings(val enabled: Boolean, val locked: Boolean)
+internal data class SubtitleSettings(val locked: Boolean, val size: Int, val color: SubtitleColor) {
+    companion object {
+        const val PREFS = "reading"
+        const val LOCKED = "subtitles_locked"
+        const val SIZE = "subtitles_size"
+        const val COLOR = "subtitles_color"
+        const val DEFAULT_SIZE = 20
+        val sizes = 14..32
+
+        fun read(prefs: android.content.SharedPreferences) = SubtitleSettings(
+            prefs.getBoolean(LOCKED, false),
+            prefs.getInt(SIZE, DEFAULT_SIZE).coerceIn(sizes),
+            SubtitleColor.fromName(prefs.getString(COLOR, null)),
+        )
+    }
+}
+
+internal enum class SubtitleColor(val argb: Int, val label: Int) {
+    White(0xFFFFFFFF.toInt(), R.string.player_subtitle_color_white),
+    Yellow(0xFFFFF176.toInt(), R.string.player_subtitle_color_yellow),
+    Cyan(0xFF80DEEA.toInt(), R.string.player_subtitle_color_cyan),
+    Pink(0xFFF8BBD0.toInt(), R.string.player_subtitle_color_pink),
+    Green(0xFFA5D6A7.toInt(), R.string.player_subtitle_color_green);
+
+    companion object {
+        fun fromName(name: String?) = entries.firstOrNull { it.name == name } ?: White
+    }
+}
 
 internal data class ReadingState(
     val article: ReadableArticle? = null,
@@ -97,6 +124,9 @@ internal data class ReadingState(
     val totalParts: Int = 0,
     val paragraphIndex: Int = 0,
     val sentenceRange: IntRange? = null,
+    val sentenceProgress: Float? = null,
+    val currentCharacter: Int? = null,
+    val subtitleReadEnd: Int = 0,
     val subtitle: String? = null,
     val translationId: String? = null,
     val translationChapter: Int? = null,
@@ -135,11 +165,14 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
     val favorites = bookmarkDao.observeFavorites().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val workProgress = progressDao.observe().map { rows -> rows.associateBy(WorkProgress::workKey) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
-    private val settings = application.getSharedPreferences("reading", android.content.Context.MODE_PRIVATE)
-    private val mutableSubtitles = MutableStateFlow(
-        SubtitleSettings(settings.getBoolean("subtitles_enabled", false), settings.getBoolean("subtitles_locked", false)),
-    )
+    private val settings = application.getSharedPreferences(SubtitleSettings.PREFS, android.content.Context.MODE_PRIVATE)
+    private val mutableSubtitles = MutableStateFlow(SubtitleSettings.read(settings))
     val subtitles = mutableSubtitles.asStateFlow()
+    private val subtitlePreferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+        if (key == SubtitleSettings.LOCKED || key == SubtitleSettings.SIZE || key == SubtitleSettings.COLOR) {
+            mutableSubtitles.value = SubtitleSettings.read(prefs)
+        }
+    }
     val folders = bookmarkDao.observeFolders().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val resume = bookmarkDao.observeResume().stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val queue = queueDao.observe().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -197,6 +230,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
     private val packets = mutableListOf<Packet>()
 
     init {
+        settings.registerOnSharedPreferenceChangeListener(subtitlePreferenceListener)
         viewModelScope.launch(Dispatchers.IO) { backfillCharacterCounts() }
         player.volume = if (muted.value) 0f else 1f
         (application as ElainaApplication).tabs.onManualNavigation = navigation@{ changed ->
@@ -232,6 +266,11 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                 delay(250)
                 updateSleepTimer()
                 if (Build.VERSION.SDK_INT < 31 && player.playWhenReady && isCallMode(audioManager.mode)) pause()
+            }
+        }
+        viewModelScope.launch {
+            while (true) {
+                delay(if (player.isPlaying) 50 else 250)
                 if (player.isPlaying) refresh()
             }
         }
@@ -456,14 +495,16 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         settings.edit { putBoolean("muted", mute) }
     }
 
-    fun setSubtitlesEnabled(enabled: Boolean) {
-        mutableSubtitles.update { it.copy(enabled = enabled) }
-        settings.edit { putBoolean("subtitles_enabled", enabled) }
+    fun setSubtitleSize(size: Int) {
+        settings.edit { putInt(SubtitleSettings.SIZE, size.coerceIn(SubtitleSettings.sizes)) }
     }
 
     fun setSubtitlesLocked(locked: Boolean) {
-        mutableSubtitles.update { it.copy(locked = locked) }
-        settings.edit { putBoolean("subtitles_locked", locked) }
+        settings.edit { putBoolean(SubtitleSettings.LOCKED, locked) }
+    }
+
+    fun setSubtitleColor(color: SubtitleColor) {
+        settings.edit { putString(SubtitleSettings.COLOR, color.name) }
     }
 
     fun setSleepTimer(minutes: Int, extend: Boolean = false) {
@@ -796,14 +837,30 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         val packet = packets.getOrNull(index)
         val offset = player.currentPosition.coerceIn(0L, packet?.durationMs ?: 0L)
         val position = (packet?.startMs ?: 0L) + offset
-        val cue = packet?.cues?.lastOrNull { it.startMs <= offset }
+        val cueIndex = packet?.cues?.indexOfLast { it.startMs <= offset } ?: -1
+        val cue = packet?.cues?.getOrNull(cueIndex)
         val sentence = cue?.range ?: part.sentences.first().range
+        val sentenceEnd = packet?.let { it.cues.getOrNull(cueIndex + 1)?.startMs ?: it.durationMs }
+        val progress = if (cue?.subtitle != null && sentenceEnd != null && sentenceEnd > cue.startMs) {
+            ((offset - cue.startMs).toFloat() / (sentenceEnd - cue.startMs)).coerceIn(0f, 1f)
+        } else null
+        val slice = part.sentences.getOrNull(cueIndex)
+        val spokenText = slice?.text.orEmpty()
+        val characterCount = spokenText.codePointCount(0, spokenText.length)
+        val readCount = ((progress ?: 0f) * characterCount).toInt()
+        val readEnd = spokenText.offsetByCodePoints(0, readCount)
+        val currentCharacter = if (slice != null && progress != null && characterCount > 0) {
+            slice.textStart + spokenText.offsetByCodePoints(0, readCount.coerceAtMost(characterCount - 1))
+        } else null
         mutableState.update { current ->
             current.copy(
                 positionMs = position,
                 paragraphIndex = part.paragraph,
                 sentenceRange = sentence,
-                subtitle = cue?.subtitle.takeIf { player.playbackState == Player.STATE_READY },
+                sentenceProgress = progress,
+                currentCharacter = currentCharacter,
+                subtitle = spokenText.takeIf { cue?.subtitle != null && player.playbackState == Player.STATE_READY },
+                subtitleReadEnd = readEnd,
                 playing = player.isPlaying,
                 playRequested = player.playWhenReady &&
                     (player.playbackState != Player.STATE_ENDED || current.generating || current.turningPage),
@@ -1633,6 +1690,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
     private fun cacheFile() = ReadingFiles.newSession(application)
 
     override fun onCleared() {
+        settings.unregisterOnSharedPreferenceChangeListener(subtitlePreferenceListener)
         removeCallListener?.invoke()
         (application as ElainaApplication).tabs.onManualNavigation = null
         player.release()
@@ -1653,18 +1711,22 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                     if (range.first >= end) break
                     val first = maxOf(start, range.first)
                     val last = minOf(end, range.last + 1)
-                    if (first < last) add(SentenceSlice(range, text.substring(first, last).trim(), sentenceIndex))
+                    if (first < last) {
+                        val slice = text.substring(first, last)
+                        val spoken = slice.trimStart()
+                        add(SentenceSlice(range, spoken.trimEnd(), sentenceIndex, first + slice.length - spoken.length))
+                    }
                     if (range.last >= end) break
                     sentenceIndex++
                 }
-                if (isEmpty()) add(SentenceSlice(start until end, segment, sentenceIndex))
+                if (isEmpty()) add(SentenceSlice(start until end, segment, sentenceIndex, start))
             }
             textOffset = end
             Part(paragraph, segment, slices)
         }
     }
 
-    private data class SentenceSlice(val range: IntRange, val text: String, val index: Int)
+    private data class SentenceSlice(val range: IntRange, val text: String, val index: Int, val textStart: Int)
     private data class SentenceCue(val startMs: Long, val range: IntRange, val subtitle: String?)
     private data class Part(val paragraph: Int, val text: String, val sentences: List<SentenceSlice>)
     private data class Packet(val startMs: Long, val durationMs: Long, val endByte: Long, val cues: List<SentenceCue>)

@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.platform.testTag
@@ -46,7 +47,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.elainalisten.R
@@ -218,8 +218,12 @@ internal fun ArticlePage(
                         }
                     }
                     val highlight = visibleSentence.takeIf { visibleAnchor == (chapterIndex to index) }
+                    val currentCharacter = playback?.currentCharacter.takeIf { highlight != null }
                     Box {
-                        ReadingParagraph(paragraph, highlight, interactions.testTag("article-paragraph-$chapterIndex-$index"))
+                        ReadingParagraph(
+                            paragraph, highlight, currentCharacter,
+                            interactions.testTag("article-paragraph-$chapterIndex-$index"),
+                        )
                         if (menuOpen) {
                             DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
                                 if (onRead != null || showTranslated) {
@@ -298,29 +302,36 @@ private fun ArticleActions(
 }
 
 @Composable
-private fun ReadingParagraph(text: String, highlight: IntRange?, modifier: Modifier) {
+private fun ReadingParagraph(text: String, highlight: IntRange?, currentCharacter: Int?, modifier: Modifier) {
     val requester = remember { BringIntoViewRequester() }
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
-    LaunchedEffect(highlight, layout) {
-        val measured = layout ?: return@LaunchedEffect
-        if (highlight != null && highlight.last < text.length) {
+    val bounds = layout?.let { measured ->
+        if (highlight != null && highlight.first >= 0 && highlight.last < text.length) {
             val firstLine = measured.getLineForOffset(highlight.first)
             val lastLine = measured.getLineForOffset(highlight.last)
-            requester.bringIntoView(Rect(0f, measured.getLineTop(firstLine), 1f, measured.getLineBottom(lastLine)))
-        }
+            Rect(0f, measured.getLineTop(firstLine), 1f, measured.getLineBottom(lastLine))
+        } else null
+    }
+    LaunchedEffect(highlight, bounds) {
+        if (bounds != null) requester.bringIntoView(bounds)
     }
     val highlightBackground = MaterialTheme.colorScheme.tertiaryContainer
     val highlightText = MaterialTheme.colorScheme.onTertiaryContainer
-    val body = remember(text, highlight, highlightBackground, highlightText) {
+    val body = remember(text, highlight, currentCharacter, highlightBackground, highlightText) {
         buildAnnotatedString {
-            if (highlight == null || highlight.first < 0 || highlight.last >= text.length) {
-                append(text)
-            } else {
-                append(text.substring(0, highlight.first))
-                withStyle(SpanStyle(color = highlightText, background = highlightBackground)) {
-                    append(text.substring(highlight))
+            append(text)
+            if (highlight != null && !highlight.isEmpty() && highlight.first >= 0 && highlight.last < text.length) {
+                val start = highlight.first
+                val end = highlight.last + 1
+                addStyle(SpanStyle(color = highlightText, background = highlightBackground), start, end)
+                if (currentCharacter != null && currentCharacter in highlight) {
+                    val count = text.codePointCount(start, end)
+                    val width = minOf(3, count)
+                    val index = text.codePointCount(start, currentCharacter)
+                    val yellowStart = text.offsetByCodePoints(start, (index - 1).coerceIn(0, count - width))
+                    val yellowEnd = text.offsetByCodePoints(yellowStart, width)
+                    addStyle(SpanStyle(color = highlightText, background = Color(0xFFFFF176)), yellowStart, yellowEnd)
                 }
-                append(text.substring(highlight.last + 1))
             }
         }
     }

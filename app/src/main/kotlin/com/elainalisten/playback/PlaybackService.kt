@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
@@ -28,6 +29,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
@@ -39,6 +43,21 @@ class PlaybackService : MediaSessionService() {
     private var preparing = false
     private var favorite = false
     private var floatingEnabled = false
+    private val floatingPrefs by lazy {
+        getSharedPreferences(FloatingSubtitleService.PREFS, Context.MODE_PRIVATE)
+    }
+    private val subtitlePrefs by lazy {
+        getSharedPreferences(SubtitleSettings.PREFS, Context.MODE_PRIVATE)
+    }
+    private val floatingPreferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == FloatingSubtitleService.KEY_ENABLED || key == FloatingSubtitleService.KEY_CLOSED) {
+            val enabled = isFloatingEnabled()
+            if (floatingEnabled != enabled) {
+                floatingEnabled = enabled
+                session.setCustomLayout(customButtons())
+            }
+        }
+    }
     private val database get() = (application as ElainaApplication).database
 
     override fun onCreate() {
@@ -74,23 +93,22 @@ class PlaybackService : MediaSessionService() {
                         androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS))
                 }
             }).build()
+        floatingEnabled = isFloatingEnabled()
+        floatingPrefs.registerOnSharedPreferenceChangeListener(floatingPreferenceListener)
         session.setCustomLayout(customButtons())
         addSession(session)
         reading.mediaPlayer.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { refreshMetadata(mediaItem) }
-            override fun onEvents(player: Player, events: Player.Events) { updateFloatingText() }
         })
         scope.launch {
-            reading.state.collect { state ->
+            reading.state.distinctUntilChangedBy { state ->
+                listOf(state.article, state.estimatedTotalMs, state.playRequested, state.playing, state.generating, state.turningPage)
+            }.collect { state ->
                 val article = state.article
-                floatingEnabled = isFloatingEnabled()
-                if (article == null || (!state.playRequested && !state.playing && !state.generating && !state.turningPage)) {
-                    closeFloating()
-                } else {
+                if (article != null && (state.playRequested || state.playing || state.generating || state.turningPage)) {
                     val key = com.elainalisten.data.Bookmark.workKey(com.elainalisten.data.Bookmark.idFor(article), article.sourceUrl)
                     favorite = database.bookmarks().findFavorite(key) != null
                     setMetadata(article.title, state.estimatedTotalMs)
-                    updateFloatingText()
                     session.setCustomLayout(customButtons())
                 }
                 if (preparing && !state.generating && !state.turningPage && !state.playRequested) {
@@ -99,6 +117,14 @@ class PlaybackService : MediaSessionService() {
                     if (reading.mediaPlayer.mediaItemCount == 0) stopSelf()
                 }
             }
+        }
+        scope.launch {
+            reading.state.map { it.subtitle to it.subtitleReadEnd }.distinctUntilChanged().collect {
+                updateFloatingText()
+            }
+        }
+        scope.launch {
+            reading.subtitles.collect { updateFloatingText() }
         }
     }
 
@@ -131,33 +157,31 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun toggleFloating() {
-        val prefs = getSharedPreferences(FloatingSubtitleService.PREFS, Context.MODE_PRIVATE)
-        floatingEnabled = isFloatingEnabled()
-        if (floatingEnabled) {
-            prefs.edit().putBoolean(FloatingSubtitleService.KEY_CLOSED, true).apply()
-            prefs.edit().putBoolean(FloatingSubtitleService.KEY_ENABLED, false).apply()
-            startOverlayService(Intent(this, FloatingSubtitleService::class.java).setAction(FloatingSubtitleService.ACTION_CLOSE))
-            floatingEnabled = false
+        if (isFloatingEnabled()) {
+            floatingPrefs.edit().putBoolean(FloatingSubtitleService.KEY_CLOSED, true)
+                .putBoolean(FloatingSubtitleService.KEY_ENABLED, false).apply()
+            closeFloating()
         } else {
-            prefs.edit().putBoolean(FloatingSubtitleService.KEY_CLOSED, false).apply()
-            prefs.edit().putBoolean(FloatingSubtitleService.KEY_ENABLED, true).apply()
+            floatingPrefs.edit().putBoolean(FloatingSubtitleService.KEY_CLOSED, false)
+                .putBoolean(FloatingSubtitleService.KEY_ENABLED, true).apply()
             FloatingSubtitleService.requestEnable(this)
-            floatingEnabled = true
+            updateFloatingText()
         }
-        session.setCustomLayout(customButtons())
-        updateFloatingText()
     }
 
-    private fun isFloatingEnabled(): Boolean = getSharedPreferences(FloatingSubtitleService.PREFS, Context.MODE_PRIVATE)
-        .getBoolean(FloatingSubtitleService.KEY_ENABLED, false) && !getSharedPreferences(FloatingSubtitleService.PREFS, Context.MODE_PRIVATE)
-        .getBoolean(FloatingSubtitleService.KEY_CLOSED, false)
+    private fun isFloatingEnabled(): Boolean = floatingPrefs.getBoolean(FloatingSubtitleService.KEY_ENABLED, false) &&
+        !floatingPrefs.getBoolean(FloatingSubtitleService.KEY_CLOSED, false)
 
     private fun updateFloatingText() {
+        if (!isFloatingEnabled()) return
         val state = reading.state.value
+        val settings = SubtitleSettings.read(subtitlePrefs)
         val intent = Intent(this, FloatingSubtitleService::class.java).setAction(FloatingSubtitleService.ACTION_UPDATE)
             .putExtra(FloatingSubtitleService.EXTRA_TEXT, state.subtitle.orEmpty())
-            .putExtra(FloatingSubtitleService.EXTRA_ENABLED, state.article != null && isFloatingEnabled())
-            .putExtra(FloatingSubtitleService.EXTRA_LOCKED, reading.subtitles.value.locked)
+            .putExtra(FloatingSubtitleService.EXTRA_READ_END, state.subtitleReadEnd)
+            .putExtra(FloatingSubtitleService.EXTRA_SIZE, settings.size)
+            .putExtra(FloatingSubtitleService.EXTRA_COLOR, settings.color.name)
+            .putExtra(FloatingSubtitleService.EXTRA_LOCKED, settings.locked)
         startOverlayService(intent)
     }
 
@@ -214,7 +238,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession = session
     override fun onDestroy() {
-        closeFloating()
+        floatingPrefs.unregisterOnSharedPreferenceChangeListener(floatingPreferenceListener)
+        stopService(Intent(this, FloatingSubtitleService::class.java))
         scope.cancel()
         removeSession(session)
         session.release()

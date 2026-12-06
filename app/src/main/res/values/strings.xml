@@ -297,6 +297,14 @@
     <string name="player_subtitle_settings">字幕设置</string>
     <string name="player_subtitle_enabled">显示 App 内字幕</string>
     <string name="player_subtitle_locked">锁定字幕位置</string>
+    <string name="player_subtitle_size">悬浮字幕字号 · %1$d sp</string>
+    <string name="player_subtitle_color">悬浮字幕颜色</string>
+    <string name="player_subtitle_color_white">白</string>
+    <string name="player_subtitle_color_yellow">黄</string>
+    <string name="player_subtitle_color_cyan">青</string>
+    <string name="player_subtitle_color_pink">粉</string>
+    <string name="player_subtitle_color_green">绿</string>
+    <string name="player_subtitle_close">关闭悬浮字幕</string>
     <string name="full_translation_work">翻译全文</string>
     <string name="full_translation_chapter">翻译本章</string>
     <string name="full_translation_scope_work">发送当前篇的全部正文，共 %1$d 个自然段。</string>

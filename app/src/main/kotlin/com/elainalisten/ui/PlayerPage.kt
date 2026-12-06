@@ -187,7 +187,6 @@ internal fun PlayerPage(
                 }
             }
         }
-        if (subtitles.enabled) PlayerSubtitle(state.subtitle, subtitles.locked, Modifier.matchParentSize())
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
     }
     sheet?.let { active ->
@@ -212,7 +211,9 @@ internal fun PlayerPage(
                             }
                         }
                     }
-                    "subtitles" -> SubtitleSettingsContent(subtitles, reading::setSubtitlesEnabled, reading::setSubtitlesLocked)
+                    "subtitles" -> SubtitleSettingsContent(
+                        subtitles, reading::setSubtitlesLocked, reading::setSubtitleSize, reading::setSubtitleColor,
+                    )
                     "timer" -> SleepTimerCard(reading)
                     "more" -> {
                         TextButton(onClick = { sheet = null; onOpenQueue() }) { Text(stringResource(R.string.nav_queue)) }

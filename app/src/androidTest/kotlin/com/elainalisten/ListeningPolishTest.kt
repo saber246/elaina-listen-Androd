@@ -151,8 +151,9 @@ class ListeningPolishTest {
             compose.onNodeWithTag("mini-player").performClick()
             compose.onNodeWithTag("player-original").performScrollTo().performClick()
             compose.waitUntil(timeoutMillis = 12_000) { reading.state.value.sentenceRange?.first == 7 }
+            compose.runOnIdle { reading.pause() }
             assertHighlighted("第二句开始了。")
-            compose.runOnIdle { reading.pause(); reading.seekTo(4_900) }
+            compose.runOnIdle { reading.seekTo(4_900) }
             assertHighlighted("第三句读完了。")
             compose.runOnIdle { reading.seekTo(reading.state.value.readyDurationMs - 500) }
             assertHighlighted(end)
@@ -390,8 +391,16 @@ class ListeningPolishTest {
     private fun assertHighlighted(expected: String) {
         val node = compose.onNodeWithTag("highlighted-sentence").assertIsDisplayed().fetchSemanticsNode()
         val styled = node.config[SemanticsProperties.Text].first()
-        val span = styled.spanStyles.single()
-        assertEquals(expected, styled.text.substring(span.start, span.end))
+        assertEquals(2, styled.spanStyles.size)
+        val (sentence, current) = styled.spanStyles
+        assertEquals(expected, styled.text.substring(sentence.start, sentence.end))
+        assertEquals(Color(0xFFFFF176), current.item.background)
+        assertEquals(sentence.item.color, current.item.color)
+        val character = checkNotNull(compose.activity.reading.state.value.currentCharacter)
+        val width = minOf(3, expected.length)
+        val start = (character - 1).coerceIn(sentence.start, sentence.end - width)
+        assertEquals(start, current.start)
+        assertEquals(start + width, current.end)
     }
 
     private fun text(id: Int) = compose.activity.getString(id)
