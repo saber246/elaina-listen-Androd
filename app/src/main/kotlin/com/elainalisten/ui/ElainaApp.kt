@@ -82,6 +82,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -115,6 +116,7 @@ internal fun ElainaApp(
     var downloadRequest by remember { mutableStateOf<ReadableArticle?>(null) }
     var seriesDownloadRequest by remember { mutableStateOf<PixivCatalog?>(null) }
     var importSeriesId by rememberSaveable { mutableStateOf<String?>(null) }
+    var shelfUpdateProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var joiningSeries by remember { mutableStateOf(emptySet<String>()) }
     var likingSeries by remember { mutableStateOf(emptySet<String>()) }
     val catalogs by reading.catalogs.collectAsStateWithLifecycle()
@@ -299,6 +301,39 @@ internal fun ElainaApp(
                 result.saved > result.added -> resources.getString(R.string.series_added_missing, result.added)
                 else -> resources.getString(R.string.series_import_progress, result.saved, result.total)
             }
+            snackbar.showSnackbar(message)
+        }
+    }
+
+    fun updateShelf(series: Map<String, String>) {
+        if (shelfUpdateProgress != null) return
+        if (series.isEmpty()) {
+            scope.launch { snackbar.showSnackbar(resources.getString(R.string.my_update_none)) }
+            return
+        }
+        shelfUpdateProgress = 1 to series.size
+        scope.launch {
+            var failed = 0
+            var added = 0
+            try {
+                series.entries.forEachIndexed { index, (id, title) ->
+                    shelfUpdateProgress = (index + 1) to series.size
+                    val result = try {
+                        reading.refreshPixivCatalog(id, title)?.let { reading.savePixivSeries(id, null) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (result == null || result.saved < result.total) failed++
+                    added += result?.added ?: 0
+                    if (index < series.size - 1) delay(500)
+                }
+            } finally {
+                shelfUpdateProgress = null
+            }
+            val message = if (failed == series.size) resources.getString(R.string.my_update_failed)
+            else resources.getString(R.string.my_update_result, series.size - failed, added, failed)
             snackbar.showSnackbar(message)
         }
     }
@@ -535,7 +570,34 @@ internal fun ElainaApp(
             }
             composable(Destination.My.route) {
                 val downloads by reading.downloads.items.collectAsStateWithLifecycle()
-                MyPage(bookmarksByWork.values.toList(), allQueue.size, downloads.size, favorites.size,
+                val catalogSnapshot = catalogs
+                val series by produceState<Map<String, String>?>(null, bookmarksByWork, catalogSnapshot) {
+                    value = null
+                    value = withContext(Dispatchers.Default) {
+                        val catalogIdsByWork = catalogSnapshot.values.flatMap { catalog ->
+                            catalog.entries.map { "pixiv:${it.id}" to catalog.id }
+                        }.toMap()
+                        buildMap {
+                            for ((work, bookmark) in bookmarksByWork) {
+                                if (!work.startsWith("pixiv:")) continue
+                                val catalogId = catalogIdsByWork[work]
+                                val legacySeries = if (catalogId == null) bookmark.pixivSeries() else null
+                                val id = catalogId ?: legacySeries?.id ?: continue
+                                val title = catalogSnapshot[id]?.title ?: legacySeries?.title
+                                put(id, title?.takeIf(String::isNotBlank)
+                                    ?: resources.getString(R.string.pixiv_series_fallback, id))
+                            }
+                        }
+                    }
+                }
+                MyPage(
+                    books = bookmarksByWork.values.toList(),
+                    series = series?.size ?: 0,
+                    queue = allQueue.size,
+                    downloads = downloads.size,
+                    likes = favorites.size,
+                    updateProgress = shelfUpdateProgress,
+                    onUpdate = series?.let { targets -> { updateShelf(targets) } },
                     onNavigate = {
                         if (it == Destination.Recommendations) {
                             focusRecommendations = true

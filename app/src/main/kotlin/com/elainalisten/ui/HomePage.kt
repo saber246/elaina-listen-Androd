@@ -73,7 +73,7 @@ internal fun HomePage(
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-            HomeShortcut(Destination.Bookmarks.icon, R.string.nav_bookmarks, bookmarkCount, "home-bookmarks", onBookmarks)
+            HomeShortcut(R.drawable.ic_article, R.string.nav_bookmarks, bookmarkCount, "home-bookmarks", onBookmarks)
             HomeShortcut(Destination.Queue.icon, R.string.nav_queue, queueCount, "home-queue", onQueue)
             HomeShortcut(Destination.Downloads.icon, R.string.home_downloads, downloadCount, "home-downloads", onDownloads)
             HomeShortcut(Destination.Favorites.icon, R.string.home_favorites, favoriteCount, "home-favorites", onFavorites)

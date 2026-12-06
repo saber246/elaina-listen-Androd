@@ -2,20 +2,13 @@ package com.elainalisten.ui
 
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -27,19 +20,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.elainalisten.R
 import com.elainalisten.data.Bookmark
-import com.elainalisten.data.BookmarkFolder
 import com.elainalisten.data.PixivCatalog
 import com.elainalisten.article.PixivNovel
 import com.elainalisten.article.PixivEntry
@@ -47,8 +36,6 @@ import com.elainalisten.data.WorkProgress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.elainalisten.playback.ReadingViewModel
-import com.elainalisten.ui.theme.themedFilterChipColors
-import kotlinx.coroutines.launch
 
 @Composable
 internal fun BookmarksPage(
@@ -68,25 +55,14 @@ internal fun BookmarksPage(
 ) {
     val allBookmarks by reading.bookmarks.collectAsStateWithLifecycle()
     val bookmarks = allBookmarks.filterNot(Bookmark::isWebsite)
-    val folders by reading.folders.collectAsStateWithLifecycle()
     val workProgress by reading.workProgress.collectAsStateWithLifecycle()
     LaunchedEffect(reading) { reading.backfillLibraryCovers() }
     var expanded by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    var filter by rememberSaveable { mutableStateOf<String?>(null) }
-    var page by rememberSaveable(filter) { mutableIntStateOf(0) }
+    var page by rememberSaveable { mutableIntStateOf(0) }
     val list = rememberLazyListState()
     var removing by remember { mutableStateOf<Bookmark?>(null) }
-    var moving by remember { mutableStateOf<List<String>?>(null) }
     var removingSeries by remember { mutableStateOf<Pair<PixivCatalog, List<String>>?>(null) }
     var renaming by remember { mutableStateOf<Bookmark?>(null) }
-    var folderToDelete by remember { mutableStateOf<BookmarkFolder?>(null) }
-    var editor by remember { mutableStateOf<FolderEditor?>(null) }
-    val selected = folders.firstOrNull { it.id == filter }
-    val inFolder = when {
-        filter == "" -> bookmarks.filter { it.folderId == null }
-        selected != null -> bookmarks.filter { it.folderId == selected.id }
-        else -> bookmarks
-    }
     val legacy by produceState(emptyMap<String, PixivCatalog>(), bookmarks, catalogs) {
         value = withContext(Dispatchers.Default) { legacyCatalogs(bookmarks, catalogs) }
     }
@@ -97,20 +73,17 @@ internal fun BookmarksPage(
             entries.map { it.id to (catalog to it.number) }
         }.toMap()
     }
-    val groups = inFolder.groupBy { episodes[PixivNovel.novelId(it.url)]?.first?.id }
-    val allGroups = bookmarks.groupBy { episodes[PixivNovel.novelId(it.url)]?.first?.id }
+    val groups = bookmarks.groupBy { episodes[PixivNovel.novelId(it.url)]?.first?.id }
     val entries = buildList {
         val seenSeries = mutableSetOf<String>()
         // Bookmarks arrive newest first, so each series takes its newest bookmark's place.
-        for (bookmark in inFolder) {
+        for (bookmark in bookmarks) {
             val catalog = episodes[PixivNovel.novelId(bookmark.url)]?.first
             if (catalog == null) add(BookmarkListEntry.Single(bookmark))
             else if (seenSeries.add(catalog.id)) add(BookmarkListEntry.Series(catalog))
         }
-        if (filter == null) {
-            for (catalog in catalogs.values) {
-                if (catalog.failed.isNotEmpty() && catalog.id !in seenSeries) add(BookmarkListEntry.Series(catalog))
-            }
+        for (catalog in catalogs.values) {
+            if (catalog.failed.isNotEmpty() && catalog.id !in seenSeries) add(BookmarkListEntry.Series(catalog))
         }
     }
     val lastPage = (entries.size - 1).coerceAtLeast(0) / bookmarkPageSize
@@ -127,7 +100,7 @@ internal fun BookmarksPage(
         val liked = key in likedWorks
         BookmarkCard(bookmark, number, key in queuedWorks, liked, workProgress[key],
             onResume = { resume(bookmark) },
-            onMove = { moving = listOf(bookmark.id) }, onRename = { renaming = bookmark },
+            onRename = { renaming = bookmark },
             onQueue = { onAddQueue(bookmark) }, onRemove = { removing = bookmark },
             onEditTags = { onEditTags(bookmark) },
             onToggleLike = { onSetLiked(bookmark, !liked) }, onDownload = { onDownload(bookmark) })
@@ -139,36 +112,9 @@ internal fun BookmarksPage(
         contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        FilterChip(selected = filter == null, onClick = { filter = null },
-                            colors = themedFilterChipColors(),
-                            label = { Text(stringResource(R.string.folders_all)) })
-                    }
-                    item {
-                        FilterChip(selected = filter == "", onClick = { filter = "" },
-                            colors = themedFilterChipColors(),
-                            label = { Text(stringResource(R.string.folders_unfiled)) })
-                    }
-                    items(folders, key = BookmarkFolder::id) { folder ->
-                        FilterChip(selected = filter == folder.id, onClick = { filter = folder.id },
-                            colors = themedFilterChipColors(),
-                            label = { Text(folder.name, maxLines = 1, overflow = TextOverflow.Ellipsis) })
-                    }
-                    if (selected != null) {
-                        item { TextButton(onClick = { editor = FolderEditor(selected) }) { Text(stringResource(R.string.folder_rename)) } }
-                        item { TextButton(onClick = { folderToDelete = selected }) { Text(stringResource(R.string.folder_delete)) } }
-                    }
-                }
-                TextButton(onClick = { editor = FolderEditor(null) }) { Text(stringResource(R.string.folder_new)) }
-            }
-        }
         if (entries.isEmpty()) item {
             CharacterArtwork(R.drawable.bookmarks_empty_art, Modifier.size(88.dp))
-            val empty = if (filter == null) R.string.bookmarks_empty else R.string.folder_empty
-            Text(stringResource(empty))
+            Text(stringResource(R.string.bookmarks_empty))
         }
         for ((index, entry) in shownEntries.withIndex()) {
             if (index > 0 && index % bookmarkPageSize == 0) {
@@ -185,7 +131,7 @@ internal fun BookmarksPage(
             }
             val all = groups[catalog.id].orEmpty().distinctBy { PixivNovel.novelId(it.url) }
                 .sortedBy { episodes[PixivNovel.novelId(it.url)]?.second }
-            val seriesIds = allGroups[catalog.id].orEmpty().map(Bookmark::id)
+            val seriesIds = groups[catalog.id].orEmpty().map(Bookmark::id)
             val chapterProgress = catalog.entries.filter(PixivEntry::available)
                 .map { it.number to workProgress["pixiv:${it.id}"] }
             val heard = chapterProgress.filter { it.second != null }.maxByOrNull { it.second!!.heardAt }?.first
@@ -213,7 +159,6 @@ internal fun BookmarksPage(
                         LibraryMenuAction(R.string.bookmarks_remove) { removingSeries = catalog to seriesIds },
                         LibraryMenuAction(R.string.library_like_series, enabled = catalog.entries.isNotEmpty()) { onLikeSeries(catalog) },
                         LibraryMenuAction(R.string.library_download_series, enabled = catalog.entries.isNotEmpty()) { onDownloadSeries(catalog) },
-                        LibraryMenuAction(R.string.folder_move, enabled = seriesIds.isNotEmpty()) { moving = seriesIds },
                         *failureAction)
                 }
             }
@@ -251,40 +196,6 @@ internal fun BookmarksPage(
             removingSeries = null
         }
     }
-    folderToDelete?.let { folder ->
-        ConfirmRemoval(R.string.folder_delete, stringResource(R.string.folder_delete_message, folder.name),
-            onDismiss = { folderToDelete = null }) {
-            reading.deleteFolder(folder.id)
-            filter = ""
-            folderToDelete = null
-        }
-    }
-    editor?.let { value ->
-        EditFolderDialog(value.folder, reading, onDismiss = { editor = null })
-    }
-    moving?.let { ids ->
-        AlertDialog(
-            onDismissRequest = { moving = null },
-            title = { Text(stringResource(R.string.folder_move_title)) },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 300.dp)) {
-                    item {
-                        TextButton(onClick = {
-                            reading.moveBookmarks(ids, null)
-                            moving = null
-                        }) { Text(stringResource(R.string.folders_unfiled)) }
-                    }
-                    items(folders, key = BookmarkFolder::id) { folder ->
-                        TextButton(onClick = {
-                            reading.moveBookmarks(ids, folder.id)
-                            moving = null
-                        }) { Text(folder.name) }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { moving = null }) { Text(stringResource(R.string.dismiss)) } },
-        )
-    }
 }
 
 private const val bookmarkPageSize = 10
@@ -297,7 +208,7 @@ private sealed interface BookmarkListEntry {
 @Composable
 private fun BookmarkCard(
     bookmark: Bookmark, number: Int?, queued: Boolean, liked: Boolean, progress: WorkProgress?, onResume: () -> Unit,
-    onMove: () -> Unit, onRename: () -> Unit, onQueue: () -> Unit, onRemove: () -> Unit,
+    onRename: () -> Unit, onQueue: () -> Unit, onRemove: () -> Unit,
     onEditTags: () -> Unit, onToggleLike: () -> Unit, onDownload: () -> Unit,
 ) {
     val title = bookmark.displayName ?: if (number == null) bookmark.title
@@ -307,7 +218,6 @@ private fun BookmarkCard(
     val menu: @Composable () -> Unit = {
         LibraryCardMenu("bookmark-actions-${bookmark.id}",
             LibraryMenuAction(R.string.library_download_audio, onClick = onDownload),
-            *if (number == null) arrayOf(LibraryMenuAction(R.string.folder_move, onClick = onMove)) else emptyArray(),
             LibraryMenuAction(if (queued) R.string.queue_remove else R.string.queue_add, onClick = onQueue),
             LibraryMenuAction(R.string.bookmark_rename, onClick = onRename),
             LibraryMenuAction(R.string.work_tag_edit, onClick = onEditTags),
@@ -350,37 +260,6 @@ private fun RenameBookmarkDialog(bookmark: Bookmark, onDismiss: () -> Unit, onSa
         confirmButton = {
             TextButton(onClick = { onSave(name) }, enabled = name.isNotBlank()) { Text(stringResource(R.string.folder_save)) }
         }, dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss)) } })
-}
-
-private class FolderEditor(val folder: BookmarkFolder?)
-
-@Composable
-private fun EditFolderDialog(folder: BookmarkFolder?, reading: ReadingViewModel, onDismiss: () -> Unit) {
-    var name by remember { mutableStateOf(folder?.name.orEmpty()) }
-    var failed by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    AlertDialog(
-        onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text(stringResource(if (folder == null) R.string.folder_new else R.string.folder_rename)) },
-        text = {
-            OutlinedTextField(value = name, onValueChange = { name = it; failed = false },
-                label = { Text(stringResource(R.string.folder_name)) }, singleLine = true, isError = failed,
-                supportingText = { if (failed) Text(stringResource(R.string.folder_invalid_name)) })
-        },
-        confirmButton = {
-            TextButton(enabled = name.isNotBlank() && !saving, onClick = {
-                saving = true
-                scope.launch {
-                    if (reading.saveFolder(folder?.id, name)) onDismiss() else failed = true
-                    saving = false
-                }
-            }) { Text(stringResource(R.string.folder_save)) }
-        },
-        dismissButton = {
-            TextButton(enabled = !saving, onClick = onDismiss) { Text(stringResource(R.string.dismiss)) }
-        },
-    )
 }
 
 @Composable

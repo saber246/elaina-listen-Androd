@@ -1,8 +1,10 @@
 package com.elainalisten.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,6 +22,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.elainalisten.R
 import com.elainalisten.data.Bookmark
 import kotlinx.coroutines.launch
@@ -29,9 +32,12 @@ private const val NICKNAME_LIMIT = 12
 @Composable
 internal fun MyPage(
     books: List<Bookmark>,
+    series: Int,
     queue: Int,
     downloads: Int,
     likes: Int,
+    updateProgress: Pair<Int, Int>?,
+    onUpdate: (() -> Unit)?,
     onNavigate: (Destination) -> Unit,
     onBook: (Bookmark) -> Unit,
 ) {
@@ -40,8 +46,9 @@ internal fun MyPage(
     val profile = remember(context) { NicknamePreferences(context) }
     var nickname by remember(profile) { mutableStateOf(profile.nickname) }
     var editingNickname by rememberSaveable { mutableStateOf(false) }
+    var confirmingUpdate by rememberSaveable { mutableStateOf(false) }
     val editNicknameLabel = stringResource(R.string.nickname_edit_title)
-    PageColumn {
+    PageColumn(scrollState = remember { ScrollState(0) }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             CharacterArtwork(R.drawable.home_listening_art, Modifier.size(72.dp).clip(CircleShape))
             Column {
@@ -57,41 +64,70 @@ internal fun MyPage(
         }
         Row(Modifier.fillMaxWidth()) {
             listOf(
-                Triple(Destination.Bookmarks, R.string.my_stat_bookmarks, books.size),
-                Triple(Destination.Queue, R.string.nav_queue, queue),
-                Triple(Destination.Downloads, R.string.home_downloads, downloads),
-                Triple(Destination.Favorites, R.string.my_stat_like, likes),
+                Triple(Destination.Bookmarks, R.string.my_stat_bookmarks, "$series/${books.size}"),
+                Triple(Destination.Queue, R.string.nav_queue, queue.toString()),
+                Triple(Destination.Downloads, R.string.home_downloads, downloads.toString()),
+                Triple(Destination.Favorites, R.string.my_stat_like, likes.toString()),
             ).forEach { (destination, label, count) ->
                 Column(
                     modifier = Modifier.weight(1f).clickable(role = Role.Button) { onNavigate(destination) }
-                        .heightIn(min = 48.dp),
+                        .heightIn(min = 56.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Text(count.toString(), style = MaterialTheme.typography.titleLarge)
-                    Text(stringResource(label), style = MaterialTheme.typography.labelMedium)
+                    Text(count, fontSize = 22.sp, style = MaterialTheme.typography.titleLarge)
+                    Text(stringResource(label), fontSize = 13.sp, style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(stringResource(R.string.my_shelf), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.my_shelf), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            TextButton(
+                onClick = { confirmingUpdate = true },
+                enabled = onUpdate != null && updateProgress == null,
+            ) { Text(stringResource(R.string.my_update_all)) }
             TextButton(onClick = { onNavigate(Destination.Bookmarks) }) { Text(stringResource(R.string.my_all)) }
         }
-        books.take(16).chunked(4).forEach { row ->
+        updateProgress?.let { (current, total) ->
+            Text(stringResource(R.string.my_update_running, current, total))
+        }
+        books.take(4).chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                row.forEach { book -> ShelfCard(book, Modifier.weight(1f), coverHeight = 92.dp) { onBook(book) } }
-                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                row.forEach { book -> ShelfCard(book, Modifier.weight(1f)) { onBook(book) } }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-        Card(Modifier.fillMaxWidth(), colors = filledCardColors()) {
+        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = filledCardColors()) {
             listOf(
                 Destination.Queue to R.string.my_queue,
                 Destination.Downloads to R.string.my_downloads, Destination.Favorites to R.string.my_favorites,
                 Destination.Recommendations to R.string.recommend_shortcut, Destination.Interests to R.string.interest_title,
                 Destination.Settings to R.string.nav_settings,
-            ).forEach { (destination, label) -> PreferenceRow(destination.icon, label, onClick = { onNavigate(destination) }) }
+            ).forEachIndexed { index, (destination, label) ->
+                if (index > 0) PreferenceDivider()
+                PreferenceRow(destination.icon, label, onClick = { onNavigate(destination) })
+            }
         }
+    }
+    if (confirmingUpdate) {
+        AlertDialog(
+            onDismissRequest = { confirmingUpdate = false },
+            title = { Text(stringResource(R.string.my_update_confirm_title)) },
+            text = { Text(stringResource(R.string.my_update_confirm)) },
+            confirmButton = {
+                TextButton(
+                    enabled = onUpdate != null && updateProgress == null,
+                    onClick = {
+                        confirmingUpdate = false
+                        onUpdate?.invoke()
+                    },
+                ) { Text(stringResource(R.string.my_update_all)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingUpdate = false }) { Text(stringResource(R.string.outline_cancel)) }
+            },
+        )
     }
     if (editingNickname) {
         NicknameDialog(nickname, profile, onDismiss = { editingNickname = false }, onSaved = {

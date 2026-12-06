@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -39,6 +41,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
 import com.elainalisten.R
 import com.elainalisten.playback.ReadingViewModel
 import com.elainalisten.ui.theme.AppearancePreferences
@@ -64,25 +68,33 @@ internal fun PreferenceRow(
     control: @Composable (() -> Unit)? = null,
 ) {
     Row(
-        Modifier.fillMaxWidth().then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxWidth().height(60.dp)
+            .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick))
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(icon), null, Modifier.size(24.dp))
-        Text(stringResource(title), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        value?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        Text(stringResource(title), Modifier.weight(1f), fontSize = 18.sp, lineHeight = 24.sp,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        value?.let { Text(it, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         control?.invoke()
         if (onClick != null) Icon(painterResource(R.drawable.ic_chevron), null, Modifier.size(24.dp))
     }
 }
 
 @Composable
-internal fun HelpButton(message: String) {
+internal fun PreferenceDivider() {
+    HorizontalDivider(Modifier.padding(horizontal = 16.dp), thickness = 1.dp,
+        color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+internal fun HelpButton(message: String, modifier: Modifier = Modifier) {
     var showing by remember { mutableStateOf(false) }
     val label = stringResource(R.string.help_details)
-    IconButton(onClick = { showing = true }, modifier = Modifier.semantics { contentDescription = label }) {
-        Text("?", style = MaterialTheme.typography.titleMedium)
+    IconButton(onClick = { showing = true }, modifier = modifier.semantics { contentDescription = label }) {
+        Text("?", fontSize = 20.sp, lineHeight = 20.sp, style = MaterialTheme.typography.titleMedium)
     }
     if (showing) AlertDialog(onDismissRequest = { showing = false },
         text = { Text(message) },
@@ -115,24 +127,29 @@ internal fun SettingsPage(
     var themeOpen by remember { mutableStateOf(false) }
     var modeOpen by remember { mutableStateOf(false) }
     PageColumn {
-        Card(Modifier.fillMaxWidth(), colors = filledCardColors()) {
+        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = filledCardColors()) {
             PreferenceRow(R.drawable.ic_star, R.string.theme_color, stringResource(accent.label), { themeOpen = true })
+            PreferenceDivider()
             PreferenceRow(R.drawable.ic_moon, R.string.theme_dark_mode, stringResource(mode.label), { modeOpen = true })
+            PreferenceDivider()
             PreferenceRow(R.drawable.ic_browser, R.string.browser_follow_dark) {
                 Switch(browserDark, appearance::setBrowserDark)
             }
+            PreferenceDivider()
             PreferenceRow(R.drawable.ic_browser, R.string.browser_ad_block) {
-                HelpButton(stringResource(R.string.browser_ad_block_hint))
+                HelpButton(stringResource(R.string.browser_ad_block_hint), Modifier.size(24.dp))
                 Switch(browserAdBlock, appearance::setBrowserAdBlock)
             }
         }
-        Card(Modifier.fillMaxWidth(), colors = filledCardColors()) {
+        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = filledCardColors()) {
             PreferenceRow(R.drawable.ic_player, R.string.auto_enabled) { Switch(automatic, reading::setAutomatic) }
+            PreferenceDivider()
             PreferenceRow(R.drawable.ic_queue, R.string.pixiv_series_automatic) {
                 Switch(seriesAutomatic, reading::setSeriesAutomatic)
             }
+            PreferenceDivider()
             PreferenceRow(R.drawable.ic_player, R.string.playback_mix) { Switch(mixAudio, reading::setMixAudio) }
-            Column(Modifier.padding(horizontal = 12.dp)) {
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
                 Text(stringResource(R.string.segment_length, segmentLength))
                 Slider(segmentLength.toFloat(), { reading.setSegmentLength(it.roundToInt()) },
                     valueRange = 80f..200f, modifier = Modifier.fillMaxWidth())
@@ -142,13 +159,18 @@ internal fun SettingsPage(
                 }
             }
         }
-        Card(Modifier.fillMaxWidth(), colors = filledCardColors()) {
+        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = filledCardColors()) {
             PreferenceRow(R.drawable.ic_download, R.string.storage_title,
                 storage?.let { stringResource(R.string.storage_total, it.total / 1_000_000.0) }, onOpenStorage)
+            PreferenceDivider()
             PreferenceRow(Destination.Voices.icon, Destination.Voices.title, onClick = onOpenVoices)
+            PreferenceDivider()
             PreferenceRow(Destination.Azure.icon, Destination.Azure.title, onClick = onOpenAzure)
+            PreferenceDivider()
             PreferenceRow(Destination.AiSettings.icon, Destination.AiSettings.title, onClick = onOpenAi)
+            PreferenceDivider()
             PreferenceRow(Destination.Mcp.icon, Destination.Mcp.title, onClick = onOpenMcp)
+            PreferenceDivider()
             PreferenceRow(Destination.About.icon, Destination.About.title, onClick = onOpenAbout)
         }
     }
@@ -188,17 +210,20 @@ internal fun AboutPage() {
 }
 
 @Composable
-internal fun PageColumn(content: @Composable ColumnScope.() -> Unit) {
+internal fun PageColumn(
+    scrollState: ScrollState = rememberScrollState(),
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
             modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content,
         )
     }
