@@ -1,5 +1,6 @@
 package com.elainalisten.ai
 
+import com.elainalisten.data.InterestProfile
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -54,6 +55,24 @@ internal fun JSONObject.required(key: String): String =
     (opt(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
         ?: throw AiFailure("AI 返回的结构缺少有效字段：$key。")
 
+internal fun JSONArray.tagStrings() = (0 until length()).mapNotNull { opt(it) as? String }
+
+internal fun JSONObject.requiredTags(limit: Int = 8): List<String> =
+    InterestProfile.clean(optJSONArray("tags")?.tagStrings().orEmpty()).take(limit).ifEmpty {
+        throw AiFailure("AI 返回的结构缺少有效字段：tags。")
+    }
+
+internal fun chapterTagsPrompt(story: Story, chapter: StoryChapter, sources: Map<String, List<String>>): AiPrompt {
+    val basis = JSONObject(story.work.basis)
+    val input = JSONObject().put("title", chapter.title).put("outline", chapter.outline)
+        .put("tags", basis.optJSONArray("tags") ?: JSONArray())
+        .put("requirements", basis.optString("requirements"))
+        .put("knowledgeTags", JSONArray(sources.map { (tag, works) ->
+            JSONObject().put("tag", tag).put("works", JSONArray(works))
+        }))
+    return storyJson("根据本章标题、大纲和创作要求自选 1～6 个适合本章的标签。返回 tags 字符串数组。", input.toString())
+}
+
 internal fun JSONArray.objects() = List(length()) { getJSONObject(it) }
 
 internal fun storyJson(instruction: String, input: String, tokens: Int = 4096) = AiPrompt(
@@ -78,7 +97,10 @@ internal fun draftPrompt(basis: String, existing: JSONObject? = null, field: Str
     } else {
         "仅重写小说字段 $field（title 作品名、introduction 简介、direction 故事背景、核心冲突和主要剧情方向），返回同名字段。"
     }
-    return storyJson(instruction, JSONObject().put("basis", JSONObject(basis)).put("draft", existing).toString())
+    return storyJson(
+        "$instruction 参考条目的摘要和标签仅用于归纳题材，文风和节奏仅作抽象参考。",
+        JSONObject().put("basis", JSONObject(basis)).put("draft", existing).toString(),
+    )
 }
 
 internal fun Story.context(includeOutline: Boolean = true): JSONObject = JSONObject()
@@ -125,7 +147,8 @@ internal fun chapterPrompt(story: Story, chapter: StoryChapter, mode: String, cu
         "$mode。章节总目标 ${chapter.target} 字，最大允许 ${storyLimit(chapter.target)} 字（非空白 Unicode 字符数）。" +
             "若为续写，body 只返回追加正文，追加后的全文须遵守上限。" +
             "返回 body 正文和 summary 截至本章结尾的累计前情摘要。",
-        story.context().put("chapter", planJson(chapter)).put("previousSummary", summary)
+        story.context().put("chapter", planJson(chapter)).put("chapterTags", JSONArray(chapter.tags))
+            .put("previousSummary", summary)
             .put("previousEnd", prior?.body?.takeLast(800).orEmpty()).put("currentBody", current).toString(),
         (chapter.target.toLong() * 2 + 512).coerceAtMost(4096).toInt(),
     )

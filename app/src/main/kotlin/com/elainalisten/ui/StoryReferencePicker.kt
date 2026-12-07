@@ -11,12 +11,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.elainalisten.ElainaApplication
 import com.elainalisten.ai.*
 import com.elainalisten.data.FavoriteWork
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.elainalisten.data.InterestProfile
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -36,23 +37,24 @@ internal fun StoryReferencePicker(
     var selectedTags by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
     var notes by rememberSaveable { mutableStateOf("") }
     var picker by rememberSaveable { mutableStateOf(false) }
-    val dimensions = remember { mutableStateMapOf<String, Int>() }
+    var referenceKeys by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val generated = profiles.filter { it.summary.isNotBlank() }.associateBy { it.workKey }
     val validTags = tags.orEmpty().map { it.tag }
     LaunchedEffect(tags) {
         if (tags != null && selectedTags == null) selectedTags = ArrayList(validTags.take(6))
     }
     val selected = selectedTags.orEmpty().filter { it in validTags }
     val selectedReferences = favorites.mapNotNull { favorite ->
-        val mask = dimensions[favorite.workKey] ?: return@mapNotNull null
-        val profile = profiles.firstOrNull { it.workKey == favorite.workKey } ?: return@mapNotNull null
-        JSONObject().put("name", favorite.storyName()).apply {
-            if (mask and 1 != 0) put("style", profile.style)
-            if (mask and 2 != 0) put("pacing", profile.pacing)
-        }
+        if (favorite.workKey !in referenceKeys) return@mapNotNull null
+        val entry = generated[favorite.workKey] ?: return@mapNotNull null
+        JSONObject().put("name", favorite.storyName()).put("summary", entry.summary)
+            .put("tags", JSONArray(entry.tags)).put("style", entry.style).put("pacing", entry.pacing)
     }
     if (picker) {
         BackHandler { picker = false }
-        FavoriteStylePicker(dao, generation, enabled, favorites, profiles, dimensions) { picker = false }
+        FavoriteKnowledgePicker(dao, generation, enabled, favorites, profiles, referenceKeys, { key, checked ->
+            referenceKeys = ArrayList(if (checked) referenceKeys + key else referenceKeys - key)
+        }) { picker = false }
         return
     }
     StoryScroll {
@@ -65,11 +67,14 @@ internal fun StoryReferencePicker(
             }
         }
         OutlinedButton(onClick = { picker = true }, enabled = !actions.busy) {
-            Text("喜欢作品参考（已选 ${selectedReferences.size} 部）")
+            Text("喜欢作品知识库（已生成 ${favorites.count { it.workKey in generated }} 部）")
         }
         StoryField(notes, { notes = it }, "补充要求（视角、感情线、结局、雷点等）")
-        Text("生成时向 AI 写作服务发送所选标签、补充要求，以及所选喜欢作品的名称和勾选的风格档案。")
-        if (!enabled) TextButton(onClick = onSettings) { Text("前往 AI 设置") }
+        Text("生成时向 AI 写作服务发送所选标签、补充要求，以及所选喜欢作品的名称、摘要、标签、文风和叙事节奏。")
+        if (!enabled) {
+            Text("请先开启 AI 功能。")
+            TextButton(onClick = onSettings) { Text("前往 AI 设置") }
+        }
         StoryFeedback(actions)
         Button(enabled = enabled && selected.isNotEmpty() && !actions.busy, onClick = {
             val basis = JSONObject().put("tags", JSONArray(selected)).put("references", JSONArray(selectedReferences))
@@ -79,8 +84,6 @@ internal fun StoryReferencePicker(
     }
 }
 
-private fun FavoriteWork.storyName() = bookmark.displayName ?: bookmark.title
-
 @Composable
 internal fun StoryCheck(label: String, checked: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -89,83 +92,160 @@ internal fun StoryCheck(label: String, checked: Boolean, enabled: Boolean = true
     }
 }
 
+private data class KnowledgePlan(
+    val endpoint: AiEndpoint,
+    val items: List<Pair<FavoriteWork, Result<StyleSample>>>,
+)
+
 @Composable
-private fun FavoriteStylePicker(
+private fun FavoriteKnowledgePicker(
     dao: StoryDao,
     generation: StoryGenerationController,
     enabled: Boolean,
     favorites: List<FavoriteWork>,
-    profiles: List<FavoriteStyleProfile>,
-    dimensions: MutableMap<String, Int>,
+    profiles: List<FavoriteKnowledgeEntry>,
+    referenceKeys: List<String>,
+    setReference: (String, Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
+    val app = LocalContext.current.applicationContext as ElainaApplication
     val actions = rememberStoryActions()
-    var pending by remember { mutableStateOf<Pair<FavoriteWork, StyleSample>?>(null) }
-    var editing by remember { mutableStateOf<FavoriteStyleProfile?>(null) }
+    val entries = profiles.associateBy { it.workKey }
+    val missing = favorites.filter { entries[it.workKey]?.summary.isNullOrBlank() }
+    var pending by remember { mutableStateOf<KnowledgePlan?>(null) }
+    var single by remember { mutableStateOf<KnowledgePlan?>(null) }
+    var editing by remember { mutableStateOf<FavoriteKnowledgeEntry?>(null) }
+    var tagsText by remember { mutableStateOf("") }
+    var batchSize by remember { mutableIntStateOf(0) }
+    var progress by remember { mutableIntStateOf(0) }
+    var stop by remember { mutableStateOf(false) }
+    val use = AiUse.Writing
+    val back = { if (batchSize > 0) stop = true else onBack() }
+    BackHandler(onBack = back)
     StoryScroll {
-        StoryHeader("喜欢作品参考", onBack)
-        if (favorites.isEmpty()) Text("喜欢页暂无作品。")
-        StoryFeedback(actions)
-        for (favorite in favorites) key(favorite.workKey) {
-            val profile = profiles.firstOrNull { it.workKey == favorite.workKey }
-            val currentHash by produceState<String?>(null, favorite.bookmark.article, profile?.sourceHash) {
-                if (!profile?.sourceHash.isNullOrEmpty()) value = withContext(Dispatchers.Default) {
-                    runCatching { styleSample(favorite).hash }.getOrDefault("")
+        StoryHeader("喜欢作品知识库", back)
+        if (!enabled) Text("请先开启 AI 功能。")
+        Button(enabled = enabled && missing.isNotEmpty() && !actions.busy, onClick = {
+            actions.run {
+                val items = missing.map { it to generation.prepareSample(it) }
+                pending = KnowledgePlan(app.aiSettings.endpoint(use), items)
+            }
+        }) { Text("一键生成缺失条目（${missing.size} 部）") }
+        if (batchSize > 0) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("第 $progress / $batchSize 部")
+                TextButton(enabled = !stop, onClick = { stop = true }) {
+                    Text(if (stop) "当前作品完成后停止" else "取消")
                 }
             }
-            val outdated = currentHash != null && currentHash != profile?.sourceHash
-            val mask = dimensions[favorite.workKey] ?: 0
+        } else {
+            StoryFeedback(actions)
+        }
+        if (favorites.isEmpty()) Text("喜欢页暂无作品。")
+        for (favorite in favorites) key(favorite.workKey) {
+            val entry = entries[favorite.workKey]
+            val currentHash by produceState<String?>(null, favorite.bookmark.article, entry?.sourceHash) {
+                value = null
+                if (!entry?.sourceHash.isNullOrEmpty()) {
+                    value = generation.prepareSample(favorite).getOrNull()?.hash.orEmpty()
+                }
+            }
+            val generated = !entry?.summary.isNullOrBlank()
             HorizontalDivider()
             Text(favorite.storyName(), style = MaterialTheme.typography.titleMedium)
             Text(when {
-                profile == null -> "未生成风格档案"
-                outdated -> "风格档案可能已过期"
-                else -> "已有风格档案"
+                entry == null || entry.sourceHash.isEmpty() && !generated -> "未生成"
+                !generated -> "待生成"
+                currentHash != null && currentHash != entry.sourceHash -> "正文已变化可重新生成"
+                else -> "已生成"
             })
+            entry?.lastError?.takeIf { it.isNotBlank() }?.let {
+                Text("上次失败原因：$it", color = MaterialTheme.colorScheme.error)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = enabled && !actions.busy, onClick = {
                     actions.run {
-                        val sample = withContext(Dispatchers.Default) { styleSample(favorite) }
-                        pending = favorite to sample
+                        val sample = generation.sampleForProfile(favorite)
+                        single = KnowledgePlan(app.aiSettings.endpoint(use), listOf(favorite to Result.success(sample)))
                     }
-                }) { Text(if (profile == null) "生成风格档案" else "重新生成") }
-                if (profile != null) TextButton(onClick = { editing = profile }) { Text("查看及编辑") }
+                }) { Text(if (entry == null) "生成条目" else "重新生成") }
+                if (entry != null && (generated || entry.sourceHash.isNotBlank())) {
+                    TextButton(enabled = !actions.busy, onClick = {
+                        editing = entry
+                        tagsText = JSONArray(entry.tags).tagStrings().joinToString("\n")
+                    }) { Text("查看及编辑") }
+                }
             }
-            if (profile != null) {
-                StoryCheck("参考此作品", mask != 0) {
-                    if (it) dimensions[favorite.workKey] = 3 else dimensions.remove(favorite.workKey)
-                }
-                if (mask != 0) {
-                    StoryCheck("文风", mask and 1 != 0, mask != 1) { dimensions[favorite.workKey] = mask xor 1 }
-                    StoryCheck("叙事节奏", mask and 2 != 0, mask != 2) { dimensions[favorite.workKey] = mask xor 2 }
-                }
+            StoryCheck("参考此作品", generated && favorite.workKey in referenceKeys, generated && !actions.busy) {
+                setReference(favorite.workKey, it)
             }
         }
     }
-    pending?.let { (favorite, sample) ->
-        StoryPreview("分析《${favorite.storyName()}》",
-            "向 AI 写作服务发送作品名称以及以下本地正文样本（短文为全文，长文取开头、中部、结尾，最多 12000 字符）：\n\n${sample.text}",
-            actions, onDismiss = { pending = null }, onConfirm = {
+    pending?.let { plan ->
+        AlertDialog(onDismissRequest = { pending = null }, title = { Text("生成缺失条目") }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("服务商：${plan.endpoint.name}\n模型：${plan.endpoint.model}")
+                for ((favorite, sample) in plan.items) {
+                    Text("《${favorite.storyName()}》：${sample.getOrNull()?.text?.length ?: 0} 字符" +
+                        if (sample.isFailure) "（本地正文不可用，不发送）" else "")
+                }
+                Text("总字符数：${plan.items.sumOf { it.second.getOrNull()?.text?.length ?: 0 }}")
+                Text("将覆盖已有条目的人工修改。")
+            }
+        }, confirmButton = {
+            TextButton(onClick = {
+                pending = null
                 actions.run {
-                    generation.analyzeStyle(favorite.workKey, favorite.storyName(), sample)
-                    pending = null
+                    batchSize = plan.items.size
+                    stop = false
+                    try {
+                        generation.generateMissingProfiles(plan.items, { stop }, { progress = it }) {
+                            app.aiClient.complete(use, plan.endpoint, it)
+                        }
+                    } finally {
+                        batchSize = 0
+                        progress = 0
+                    }
+                }
+            }) { Text("确认生成") }
+        }, dismissButton = { TextButton(onClick = { pending = null }) { Text("取消") } })
+    }
+    single?.let { plan ->
+        val (favorite, prepared) = plan.items.single()
+        val sample = prepared.getOrThrow()
+        StoryPreview("分析《${favorite.storyName()}》",
+            "服务商：${plan.endpoint.name}\n模型：${plan.endpoint.model}\n" +
+                "将发送作品名称和以下正文样本，并覆盖已有条目的人工修改。\n\n${sample.text}",
+            actions, onDismiss = { single = null }, onConfirm = {
+                actions.run {
+                    generation.analyzeStyle(favorite.workKey, favorite.storyName(), sample) {
+                        app.aiClient.complete(use, plan.endpoint, it)
+                    }
+                    single = null
                 }
             })
     }
-    editing?.let { profile ->
-        AlertDialog(onDismissRequest = { if (!actions.busy) editing = null }, title = { Text("编辑风格档案") },
+    editing?.let { entry ->
+        val tags = InterestProfile.clean(tagsText.lineSequence().asIterable())
+        AlertDialog(onDismissRequest = { if (!actions.busy) editing = null }, title = { Text("编辑知识库条目") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StoryField(profile.style, { editing = profile.copy(style = it) }, "文风")
-                    StoryField(profile.pacing, { editing = profile.copy(pacing = it) }, "叙事节奏")
+                    StoryField(entry.summary, { editing = entry.copy(summary = it) }, "摘要")
+                    StoryField(tagsText, { tagsText = it }, "标签（每行一个）")
+                    StoryField(entry.style, { editing = entry.copy(style = it) }, "文风")
+                    StoryField(entry.pacing, { editing = entry.copy(pacing = it) }, "叙事节奏")
                     StoryFeedback(actions)
                 }
             },
             confirmButton = {
-                TextButton(enabled = profile.style.isNotBlank() && profile.pacing.isNotBlank() && !actions.busy, onClick = {
-                    actions.run { dao.saveProfile(profile.copy(updatedAt = System.currentTimeMillis())); editing = null }
+                TextButton(enabled = entry.summary.isNotBlank() && entry.summary.codePointCount(0, entry.summary.length) <= 300 &&
+                    tags.isNotEmpty() && entry.style.isNotBlank() && entry.pacing.isNotBlank() && !actions.busy, onClick = {
+                    actions.run {
+                        dao.saveProfile(entry.copy(tags = JSONArray(tags).toString(), updatedAt = System.currentTimeMillis()))
+                        editing = null
+                    }
                 }) { Text("保存") }
             },
-            dismissButton = { TextButton(onClick = { editing = null }) { Text("取消") } })
+            dismissButton = { TextButton(enabled = !actions.busy, onClick = { editing = null }) { Text("取消") } })
     }
 }

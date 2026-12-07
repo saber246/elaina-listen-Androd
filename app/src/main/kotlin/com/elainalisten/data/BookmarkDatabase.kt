@@ -27,7 +27,7 @@ import com.elainalisten.ai.StoryDao
 import com.elainalisten.ai.StoryWork
 import com.elainalisten.ai.StoryPerson
 import com.elainalisten.ai.StoryChapter
-import com.elainalisten.ai.FavoriteStyleProfile
+import com.elainalisten.ai.FavoriteKnowledgeEntry
 import com.elainalisten.ai.StoryMigration
 import com.elainalisten.ai.SavedTranslation
 import com.elainalisten.ai.TranslationDao
@@ -326,8 +326,8 @@ internal class SeedSharedProgress : AutoMigrationSpec {
 
 @Database(entities = [Bookmark::class, BookmarkFolder::class, ReadingResume::class, QueueEntry::class, QueueCursor::class,
     StoredPixivCatalog::class, WorkTags::class, InterestTag::class, Recommendation::class, FavoriteWork::class,
-    StoryWork::class, StoryPerson::class, StoryChapter::class, FavoriteStyleProfile::class, SavedTranslation::class, WorkProgress::class],
-    version = 19,
+    StoryWork::class, StoryPerson::class, StoryChapter::class, FavoriteKnowledgeEntry::class, SavedTranslation::class, WorkProgress::class],
+    version = 20,
     exportSchema = true, autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
@@ -342,6 +342,7 @@ internal class SeedSharedProgress : AutoMigrationSpec {
         AutoMigration(from = 15, to = 16),
         AutoMigration(from = 16, to = 17),
         AutoMigration(from = 17, to = 18, spec = SeedSharedProgress::class),
+        AutoMigration(from = 19, to = 20),
     ])
 internal abstract class BookmarkDatabase : RoomDatabase() {
     abstract fun bookmarks(): BookmarkDao

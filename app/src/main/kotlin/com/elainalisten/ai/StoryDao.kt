@@ -24,9 +24,18 @@ internal abstract class StoryDao {
     abstract fun references(): Flow<List<FavoriteWork>>
 
     @Query("SELECT * FROM favorite_style_profiles")
-    abstract fun profiles(): Flow<List<FavoriteStyleProfile>>
+    abstract fun profiles(): Flow<List<FavoriteKnowledgeEntry>>
 
-    @Upsert abstract suspend fun saveProfile(profile: FavoriteStyleProfile)
+    @Query("SELECT * FROM favorite_style_profiles WHERE workKey = :workKey")
+    abstract suspend fun profile(workKey: String): FavoriteKnowledgeEntry?
+
+    @Transaction
+    open suspend fun recordProfileFailure(workKey: String, error: String) {
+        val previous = profile(workKey) ?: FavoriteKnowledgeEntry(workKey, "", "", "")
+        saveProfile(previous.copy(lastError = error))
+    }
+
+    @Upsert abstract suspend fun saveProfile(profile: FavoriteKnowledgeEntry)
     @Insert abstract suspend fun insert(work: StoryWork)
     @Update abstract suspend fun update(work: StoryWork)
     @Upsert abstract suspend fun savePeople(people: List<StoryPerson>)

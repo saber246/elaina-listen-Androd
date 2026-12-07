@@ -1,9 +1,12 @@
 package com.elainalisten.ai
 
 import android.util.Log
+import com.elainalisten.data.FavoriteWork
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -32,15 +35,82 @@ internal class StoryGenerationController(
         return work.id
     }
 
-    suspend fun analyzeStyle(workKey: String, name: String, sample: StyleSample) {
+    suspend fun analyzeStyle(
+        workKey: String, name: String, sample: StyleSample,
+        complete: suspend (AiPrompt) -> String = request,
+    ) {
         val input = JSONObject().put("name", name).put("samples", sample.text)
-        val result = json(storyJson(
-            "分析小说抽象风格。返回 style（文风、语言密度、描写与对话特点）和 pacing（开篇速度、冲突频率、推进和章节节奏）。不得引用样本原句。",
-            input.toString(), 1536,
-        ))
-        val profile = FavoriteStyleProfile(workKey, result.required("style"), result.required("pacing"), sample.hash)
-        currentCoroutineContext().ensureActive()
-        dao.saveProfile(profile)
+        generateProfile(workKey) {
+            if (!enabled()) throw AiFailure("请先开启 AI 功能。")
+            val result = parseStoryJson(complete(storyJson(
+                "分析小说样本。返回 summary（300 字以内的摘要）、tags（最多 8 个短标签的字符串数组）、" +
+                    "style（文风、语言密度、描写与对话特点）、pacing（开篇速度、冲突频率、推进和章节节奏）。",
+                input.toString(), 2048,
+            )))
+            val summary = result.required("summary").let {
+                it.substring(0, it.offsetByCodePoints(0, minOf(300, it.codePointCount(0, it.length))))
+            }
+            val entry = FavoriteKnowledgeEntry(workKey, result.required("style"), result.required("pacing"),
+                sample.hash, summary = summary, tags = JSONArray(result.requiredTags()).toString())
+            currentCoroutineContext().ensureActive()
+            dao.saveProfile(entry)
+        }
+    }
+
+    private suspend fun <T> generateProfile(workKey: String, generate: suspend () -> T): T {
+        return try {
+            generate()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            dao.recordProfileFailure(workKey, storyError(failure))
+            throw failure
+        }
+    }
+
+    suspend fun prepareSample(favorite: FavoriteWork): Result<StyleSample> =
+        withContext(Dispatchers.Default) { runCatching { styleSample(favorite) } }
+
+    suspend fun sampleForProfile(favorite: FavoriteWork): StyleSample =
+        generateProfile(favorite.workKey) { prepareSample(favorite).getOrThrow() }
+
+    suspend fun generateMissingProfiles(
+        planned: List<Pair<FavoriteWork, Result<StyleSample>>>,
+        cancelled: () -> Boolean,
+        progress: (Int) -> Unit,
+        complete: suspend (AiPrompt) -> String = request,
+    ) {
+        if (!enabled()) throw AiFailure("请先开启 AI 功能。")
+        for ((index, item) in planned.withIndex()) {
+            if (cancelled()) break
+            progress(index + 1)
+            val (favorite, sample) = item
+            val failure = sample.exceptionOrNull()
+            if (failure is Exception) {
+                dao.recordProfileFailure(favorite.workKey, storyError(failure))
+                continue
+            }
+            try {
+                analyzeStyle(favorite.workKey, favorite.storyName(), sample.getOrThrow(), complete)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // analyzeStyle already recorded the error.
+            }
+        }
+    }
+
+    private suspend fun selectChapterTags(story: Story, chapter: StoryChapter): String {
+        val names = dao.references().first().associate { it.workKey to it.storyName() }
+        val sources = mutableMapOf<String, MutableList<String>>()
+        for (entry in dao.profiles().first()) {
+            val name = names[entry.workKey] ?: continue
+            for (tag in JSONArray(entry.tags).tagStrings()) {
+                val works = sources.getOrPut(tag) { mutableListOf() }
+                if (name !in works) works.add(name)
+            }
+        }
+        return JSONArray(json(chapterTagsPrompt(story, chapter, sources)).requiredTags(6)).toString()
     }
 
     suspend fun previewChapter(
@@ -77,10 +147,16 @@ internal class StoryGenerationController(
                         throw AiFailure("请先补全总大纲、章节标题和章节大纲。")
                     }
                     val limit = storyLimit(chapter.target)
-                    val generated = previewChapter(story, chapter, "", append = false)
+                    val tagged = chapter.copy(tags = selectChapterTags(story, chapter))
+                    dao.edit(id) { latest ->
+                        latest.copy(chapters = latest.chapters.map {
+                            if (it.id == chapter.id && it.body.isBlank() && !it.manual) it.copy(tags = tagged.tags) else it
+                        })
+                    }
+                    val generated = previewChapter(story, tagged, "", append = false)
                     val result = if (storyWords(generated.body) > limit) {
                         currentCoroutineContext().ensureActive()
-                        previewChapter(story, chapter, generated.body, append = false,
+                        previewChapter(story, tagged, generated.body, append = false,
                             mode = "压缩本章正文至不超过 ${chapter.target} 字，保留情节")
                     } else generated
                     val body = result.body

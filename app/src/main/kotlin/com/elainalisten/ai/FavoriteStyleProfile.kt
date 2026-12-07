@@ -1,18 +1,24 @@
 package com.elainalisten.ai
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.elainalisten.article.PageContent
 import com.elainalisten.data.FavoriteWork
 
 @Entity(tableName = "favorite_style_profiles")
-internal data class FavoriteStyleProfile(
+internal data class FavoriteKnowledgeEntry(
     @PrimaryKey val workKey: String,
     val style: String,
     val pacing: String,
     val sourceHash: String,
     val updatedAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "''") val summary: String = "",
+    @ColumnInfo(defaultValue = "'[]'") val tags: String = "[]",
+    @ColumnInfo(defaultValue = "''") val lastError: String = "",
 )
+
+internal fun FavoriteWork.storyName() = bookmark.displayName ?: bookmark.title
 
 internal data class StyleSample(val hash: String, val text: String)
 

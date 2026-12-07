@@ -63,7 +63,7 @@ class OutlineWorkflowTest {
             assertTrue(sample.text.endsWith("结尾"))
             assertFalse(received.isCompleted)
             assertTrue(dao.profiles().first().isEmpty())
-            val old = FavoriteStyleProfile("favorite", "旧文风", "旧节奏", "以前")
+            val old = FavoriteKnowledgeEntry("favorite", "旧文风", "旧节奏", "以前")
             dao.saveProfile(old)
             val job = launch { controller.analyzeStyle("favorite", "喜欢", sample) }
             val payload = JSONObject(withTimeout(5000) { received.await() }.input)
@@ -166,9 +166,13 @@ class OutlineWorkflowTest {
             val entered = kotlinx.coroutines.channels.Channel<Int>(4)
             val replies = kotlinx.coroutines.channels.Channel<String>()
             var requests = 0
-            val controller = StoryGenerationController(dao, { true }, {
-                entered.send(++requests)
-                replies.receive()
+            val controller = StoryGenerationController(dao, { true }, { prompt ->
+                if (JSONObject(prompt.input).has("knowledgeTags")) {
+                    """{"tags":["旅行"]}"""
+                } else {
+                    entered.send(++requests)
+                    replies.receive()
+                }
             }, this)
             suspend fun stage(value: StoryStage) = withTimeout(5000) {
                 dao.stories().first { it.single().work.stage == value.name }.single()
@@ -195,6 +199,81 @@ class OutlineWorkflowTest {
             dao.edit(work.id) { it.copy(work = it.work.copy(stage = StoryStage.Running.name)) }
             dao.recover()
             assertEquals("正文", stage(StoryStage.Paused).orderedChapters[1].body)
+        }
+        Unit
+    }
+
+    @Test
+    fun generationChoosesAndPersistsTagsBeforeWriting() = runBlocking {
+        withDatabase { db ->
+            val dao = db.stories()
+            val work = StoryWork(title = "书旅", outline = "总纲",
+                basis = """{"tags":["幻想"],"requirements":"第一人称","references":[{"summary":"参考摘要"}]}""")
+            val chapter = StoryChapter(workId = work.id, position = 0, title = "章节", outline = "寻找图书")
+            dao.create(Story(work, emptyList(), emptyList()))
+            dao.saveChapters(listOf(chapter))
+            for ((key, name) in listOf("a" to "甲作品", "b" to "乙作品")) {
+                val bookmark = Bookmark(key, name, null, "{}", 0, 0, 0, 0, 0, "", 1f, 1)
+                db.bookmarks().saveFavorite(FavoriteWork(key, bookmark))
+                dao.saveProfile(FavoriteKnowledgeEntry(key, "文风", "节奏", "hash",
+                    summary = "知识库摘要", tags = """["旅行"]"""))
+            }
+            val calls = mutableListOf<JSONObject>()
+            val controller = StoryGenerationController(dao, { true }, { prompt ->
+                val input = JSONObject(prompt.input)
+                calls.add(input)
+                if (calls.size == 1) {
+                    """{"tags":["旅行","悬疑"]}"""
+                } else {
+                    assertEquals(listOf("旅行", "悬疑"), JSONArray(
+                        checkNotNull(dao.find(work.id)).chapters.single().tags).tagStrings())
+                    response
+                }
+            }, this)
+            controller.start(work.id)
+            val done = withTimeout(5000) { dao.stories().first { it.single().work.stage == StoryStage.Done.name } }
+            assertEquals(2, calls.size)
+            assertEquals(setOf("title", "outline", "tags", "requirements", "knowledgeTags"),
+                calls[0].keys().asSequence().toSet())
+            val knowledge = calls[0].getJSONArray("knowledgeTags").objects().single()
+            assertEquals("旅行", knowledge.getString("tag"))
+            assertEquals(setOf("甲作品", "乙作品"), knowledge.getJSONArray("works").tagStrings().toSet())
+            assertEquals(listOf("旅行", "悬疑"), calls[1].getJSONArray("chapterTags").tagStrings())
+            assertEquals(listOf("旅行", "悬疑"), JSONArray(done.single().chapters.single().tags).tagStrings())
+        }
+        Unit
+    }
+
+    @Test
+    fun batchContinuesPastFailureAndCleansReturnedTags() = runBlocking {
+        withDatabase { db ->
+            val dao = db.stories()
+            val bookmark = Bookmark("saved", "收藏", null, "{}", 0, 0, 0, 0, 0, "", 1f, 1)
+            val favorites = (1..3).map { index ->
+                FavoriteWork("work-$index", bookmark.copy(title = "作品$index"))
+            }
+            val calls = mutableListOf<String>()
+            val tags = listOf("过".repeat(13)) + (1..10).map { "标签$it" }
+            val controller = StoryGenerationController(dao, { true }, { prompt ->
+                assertEquals(2048, prompt.maxTokens)
+                val name = JSONObject(prompt.input).getString("name")
+                calls.add(name)
+                if (name == "作品2") throw AiFailure("模拟请求失败。")
+                JSONObject().put("summary", "摘".repeat(320)).put("tags", JSONArray(tags))
+                    .put("style", "文风").put("pacing", "节奏").toString()
+            }, this)
+            val progress = mutableListOf<Int>()
+            controller.generateMissingProfiles(favorites.map { it to Result.success(StyleSample("hash", "样本")) },
+                { false }, { progress.add(it) })
+            assertEquals(listOf(1, 2, 3), progress)
+            assertEquals(listOf("作品1", "作品2", "作品3"), calls)
+            val entries = dao.profiles().first().associateBy { it.workKey }
+            assertEquals("模拟请求失败。", entries.getValue("work-2").lastError)
+            for (key in listOf("work-1", "work-3")) {
+                val entry = entries.getValue(key)
+                assertEquals("摘".repeat(300), entry.summary)
+                assertEquals((1..8).map { "标签$it" }, JSONArray(entry.tags).tagStrings())
+            }
         }
         Unit
     }

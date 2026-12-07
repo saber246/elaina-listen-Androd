@@ -53,6 +53,7 @@ internal data class StoryChapter(
     val words: Int = 0,
     val manual: Boolean = false,
     val error: String = "",
+    @ColumnInfo(defaultValue = "'[]'") val tags: String = "[]",
 )
 
 internal data class Story(

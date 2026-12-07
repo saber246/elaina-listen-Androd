@@ -68,6 +68,8 @@ internal fun StoryChapterPage(
 
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         StoryHeader(chapter.title, ::back)
+        val tags = remember(chapter.tags) { org.json.JSONArray(chapter.tags).tagStrings() }
+        if (tags.isNotEmpty()) Text("本章标签：${tags.joinToString("、")}")
         Text(if (dirty) "有未保存修改" else "已保存")
         StoryFeedback(actions)
         OutlinedTextField(body, { body = it }, Modifier.fillMaxWidth().weight(1f),
