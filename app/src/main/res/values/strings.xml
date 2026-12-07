@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="overlay_permission_hint">请允许 elaina listen 显示在其他应用上层，以启用桌面悬浮字幕。</string>
     <string name="recommend_want">想听</string>
     <string name="recommend_dismiss">不感兴趣</string>
     <string name="interest_title">我的兴趣</string>
