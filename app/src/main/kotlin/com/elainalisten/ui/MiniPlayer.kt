@@ -41,7 +41,7 @@ internal fun MiniPlayer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CoverImage(coverUrl, coverAttemptedAt, Modifier.size(40.dp))
+                CoverImage(coverUrl, coverAttemptedAt, Modifier.size(40.dp), article.sourceUrl)
                 Column(Modifier.weight(1f)) {
                     Text(article.title, style = MaterialTheme.typography.titleSmall,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)

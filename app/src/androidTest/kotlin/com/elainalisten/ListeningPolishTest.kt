@@ -10,6 +10,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -148,23 +149,23 @@ class ListeningPolishTest {
         try {
             compose.runOnIdle { reading.playArticle(article, voice = Voice.AzureXiaoxiao) }
             compose.waitUntil(timeoutMillis = 20_000) { reading.state.value.readyParts == reading.state.value.totalParts }
+            compose.runOnIdle {
+                reading.pause()
+                reading.seekTo(3_100)
+            }
+            compose.waitUntil(timeoutMillis = 12_000) { reading.state.value.sentenceRange?.first == 7 }
             compose.onNodeWithTag("mini-player").performClick()
             compose.onNodeWithTag("player-original").performScrollTo().performClick()
-            compose.waitUntil(timeoutMillis = 12_000) { reading.state.value.sentenceRange?.first == 7 }
-            compose.runOnIdle { reading.pause() }
             assertHighlighted("第二句开始了。")
             compose.runOnIdle { reading.seekTo(4_900) }
             assertHighlighted("第三句读完了。")
             compose.runOnIdle { reading.seekTo(reading.state.value.readyDurationMs - 500) }
             assertHighlighted(end)
-            val pixels = compose.onNodeWithTag("highlighted-sentence").captureToImage().toPixelMap()
-            val activity = compose.activity
-            val preferences = AppearancePreferences(activity)
-            val systemDark = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
-                Configuration.UI_MODE_NIGHT_YES
-            val dark = preferences.darkMode.value.resolvesDark(systemDark)
-            val highlight = colorScheme(dark, preferences.color.value).tertiaryContainer
-            assertTrue((0 until pixels.height).any { y -> (0 until pixels.width).any { x -> pixels[x, y] == highlight } })
+            compose.onNodeWithText(text(R.string.reader_return_to_playback)).assertDoesNotExist()
+            compose.waitUntil(timeoutMillis = 5_000, conditionDescription = "the final highlighted word is in the reading viewport") {
+                val pixels = compose.onNodeWithTag("article-body").captureToImage().toPixelMap()
+                (0 until pixels.height).any { y -> (0 until pixels.width).any { x -> pixels[x, y] == Color(0xFFFFF176) } }
+            }
         } finally {
             compose.runOnIdle { reading.pause() }
             runBlocking { reading.removeBookmark(id) }
@@ -389,14 +390,19 @@ class ListeningPolishTest {
     }
 
     private fun assertHighlighted(expected: String) {
-        val node = compose.onNodeWithTag("highlighted-sentence").assertIsDisplayed().fetchSemanticsNode()
+        val playback = compose.activity.reading.state.value
+        val highlighted = compose.onNodeWithTag("article-paragraph-${playback.chapterIndex}-${playback.paragraphIndex}")
+        compose.waitUntil(timeoutMillis = 5_000, conditionDescription = "highlight becomes visible for $expected") {
+            highlighted.isDisplayed()
+        }
+        val node = highlighted.fetchSemanticsNode()
         val styled = node.config[SemanticsProperties.Text].first()
         assertEquals(2, styled.spanStyles.size)
         val (sentence, current) = styled.spanStyles
         assertEquals(expected, styled.text.substring(sentence.start, sentence.end))
         assertEquals(Color(0xFFFFF176), current.item.background)
-        assertEquals(sentence.item.color, current.item.color)
-        val character = checkNotNull(compose.activity.reading.state.value.currentCharacter)
+        assertEquals(Color(0xFF252100), current.item.color)
+        val character = checkNotNull(playback.currentCharacter)
         val width = minOf(3, expected.length)
         val start = (character - 1).coerceIn(sentence.start, sentence.end - width)
         assertEquals(start, current.start)

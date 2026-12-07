@@ -24,6 +24,11 @@ internal enum class DarkMode(val label: Int) {
     fun resolvesDark(systemDark: Boolean) = this == On || this == System && systemDark
 }
 
+internal enum class ReaderBackground(val label: Int) {
+    FollowApp(R.string.reader_background_follow_app), Light(R.string.reader_background_light),
+    Sepia(R.string.reader_background_sepia), Dark(R.string.reader_background_dark),
+}
+
 internal enum class ThemeColor(val label: Int, val light: Color, val dark: Color, val pale: Color, val deep: Color) {
     Journey(R.string.theme_journey_starlight, Color(0xFF6157A8), Color(0xFFA789D1), Color(0xFFE3DEF5), Color(0xFF46395C)),
     Pink(R.string.theme_pink, Color(0xFF873F5C), Color(0xFFFFB0CB), Color(0xFFFFD9E6), Color(0xFF603047)),
@@ -45,6 +50,11 @@ internal class AppearancePreferences(context: Context) {
         DarkMode.entries.firstOrNull { it.name == settings.getString("dark", null) } ?: DarkMode.System,
     )
     val darkMode = mutableDarkMode.asStateFlow()
+    private val mutableReaderBackground = MutableStateFlow(
+        ReaderBackground.entries.firstOrNull { it.name == settings.getString("reader_background", null) }
+            ?: ReaderBackground.FollowApp,
+    )
+    val readerBackground = mutableReaderBackground.asStateFlow()
     private val mutableBrowserDark = MutableStateFlow(settings.getBoolean("browser_dark", true))
     val browserDark = mutableBrowserDark.asStateFlow()
     private val mutableBrowserAdBlock = MutableStateFlow(settings.getBoolean("browser_ad_block", true))
@@ -68,6 +78,11 @@ internal class AppearancePreferences(context: Context) {
     fun setDarkMode(mode: DarkMode) {
         settings.edit { putString("dark", mode.name) }
         mutableDarkMode.value = mode
+    }
+
+    fun setReaderBackground(background: ReaderBackground) {
+        settings.edit { putString("reader_background", background.name) }
+        mutableReaderBackground.value = background
     }
 }
 

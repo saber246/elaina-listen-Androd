@@ -294,35 +294,55 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         voice: Voice = voicePreferences.defaultVoice,
         length: Int = segmentLength.value,
         downloadOnly: Boolean = false,
+        savedPosition: Bookmark? = null,
     ) {
         queueRequest?.cancel()
         checkpoint()
         readingTab = if (article.sourceUrl != null && !downloadOnly) browser else null
         resetPageChain(article)
         showArticle(article)
-        startChapter(article, chapter, paragraph, voice, Bookmark.idFor(article),
+        savedPosition?.let { setRestoredSpeed(it.speed) }
+        startChapter(article, chapter, paragraph, voice, Bookmark.idFor(article), savedPosition,
             segmentLength = length, downloadOnly = downloadOnly)
         startService()
     }
 
-    fun playDownloaded(content: DownloadedArticle, chapter: Int = 0, paragraph: Int = 0) =
-        playArticle(content.article, chapter, paragraph, content.voice, content.segmentLength, downloadOnly = true)
+    fun playDownloaded(content: DownloadedArticle, chapter: Int = 0, paragraph: Int = 0, resumeSaved: Boolean = false) {
+        val article = content.article
+        val current = active
+        if (resumeSaved && current?.downloadOnly == true && current.article == article &&
+            current.voice == content.voice && current.segmentLength == content.segmentLength &&
+            state.value.problem == null && completed !== current) {
+            if (!state.value.playRequested) togglePlayback()
+            return
+        }
+        val saved = if (resumeSaved) savedPosition(Bookmark.idFor(article), article) else null
+        // A different voice or segmentation still shares the paragraph, but its audio offset is different.
+        val position = saved?.let {
+            if (it.voiceId == content.voice.id && it.segmentLength == content.segmentLength) it
+            else it.copy(part = -1, offsetMs = 0, positionMs = 0)
+        }
+        playArticle(article, position?.chapter ?: chapter, position?.paragraph ?: paragraph, content.voice,
+            content.segmentLength, downloadOnly = true, savedPosition = position)
+    }
 
     fun preferredDownloadVoice(article: ReadableArticle): Voice =
         active?.takeIf { it.article == article }?.voice ?: voicePreferences.defaultVoice
 
-    fun readFromOriginal(article: ReadableArticle, chapter: Int, paragraph: Int, download: DownloadedArticle? = null) {
+    fun readFromOriginal(
+        article: ReadableArticle, chapter: Int, paragraph: Int, download: DownloadedArticle? = null,
+        resumeSaved: Boolean = false,
+    ) {
         val translated = active?.translation?.takeIf { it.original == article }
         if (translated != null) {
             checkpoint()
             cancelPageTurn()
             val origin = translated.origin
             if (origin.downloadOnly) {
-                startChapter(article, chapter, paragraph, origin.voice, origin.bookmarkId,
-                    segmentLength = origin.segmentLength, downloadOnly = true)
-                startService()
+                playDownloaded(DownloadedArticle(article, origin.voice, origin.segmentLength), chapter, paragraph, resumeSaved)
             } else {
-                val position = Bookmark(origin.bookmarkId, article.title, article.sourceUrl, "", chapter, paragraph,
+                val saved = if (resumeSaved) savedPosition(origin.bookmarkId, article) else null
+                val position = saved ?: Bookmark(origin.bookmarkId, article.title, article.sourceUrl, "", chapter, paragraph,
                     -1, 0, 0, origin.voice.id, state.value.speed, 0, segmentLength = origin.segmentLength)
                 val queueId = origin.queueId?.takeIf { id -> queue.value.any { it.id == id } }
                 restore(position, article, queueId)
@@ -341,6 +361,7 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
     fun playTranslation(
         plan: FullTranslationPlan, article: ReadableArticle, chapter: Int, paragraph: Int,
         alignPlayback: Boolean, download: DownloadedArticle? = null,
+        resumeSaved: Boolean = false,
     ) {
         queueRequest?.cancel()
         val old = active
@@ -357,19 +378,17 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         val initialChapter = translation.translatedChapter(if (followCurrent) current.chapterIndex else chapter)
         val initialParagraph = if (followCurrent) current.paragraphIndex else paragraph
         val length = old?.segmentLength?.takeIf { old.translation?.id == translation.id } ?: segmentLength.value
-        val saved = workProgress.value[translation.id]?.takeIf { alignPlayback && !followCurrent && !it.completed }
-            ?.let {
-                Bookmark(translation.id, article.title, null, "", it.chapter, it.paragraph, it.part,
-                    it.offsetMs, it.positionMs, it.voiceId, it.speed, it.heardAt, segmentLength = it.segmentLength)
-            }?.takeIf { validPosition(article, it) }
+        val saved = if (resumeSaved || alignPlayback && !followCurrent) savedPosition(translation.id, article) else null
         checkpoint()
         if (!sameSource) {
             resetPageChain(plan.article)
             readingTab = null
         } else cancelPageTurn()
         showArticle(plan.article)
+        if (resumeSaved && saved != null) setRestoredSpeed(saved.speed)
         startChapter(article, saved?.chapter ?: initialChapter, saved?.paragraph ?: initialParagraph,
-            Voice.AzureXiaoxiao, translation.id, saved, segmentLength = saved?.segmentLength ?: length, translation = translation)
+            saved?.voiceId?.let(Voice::fromId) ?: Voice.AzureXiaoxiao,
+            translation.id, saved, segmentLength = saved?.segmentLength ?: length, translation = translation)
         startService()
     }
 
@@ -1106,7 +1125,12 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         viewModelScope.launch { libraryCover(source, refresh = true) }
     }
 
-    suspend fun previewCover(source: String): LibraryCover = bookmarkDao.findCover(source) ?: resolveCover(source)
+    suspend fun previewCover(source: String): LibraryCover {
+        val cached = bookmarkDao.findCover(source)
+        if (coverImages.savedCover(source) != null) return cached ?: LibraryCover(null, null)
+        return cached?.takeIf { it.coverUrl != null || (it.coverAttemptedAt ?: 0) > coverRetryBefore() }
+            ?: resolveCover(source)
+    }
 
     private fun coverRetryBefore() = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(7)
 
@@ -1117,10 +1141,9 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
                 !refresh && (it.coverUrl != null || (it.coverAttemptedAt ?: 0) > coverRetryBefore())
             }
             val existingFile = cached?.coverUrl?.let { coverImages.persist(source, it, cached.coverAttemptedAt) }
-            val cover = if (
-                cached != null && (cached.coverUrl == null || existingFile != null ||
-                    !repair || (cached.coverAttemptedAt ?: 0) > coverRetryBefore())
-            ) cached else resolveCover(source)
+            val cover = if (cached != null && (cached.coverUrl == null || existingFile != null || !repair)) {
+                cached
+            } else resolveCover(source)
             if (cover !== cached) cover.coverUrl?.let { coverImages.persist(source, it, cover.coverAttemptedAt) }
             val attemptedAt = checkNotNull(cover.coverAttemptedAt)
             bookmarkWrite.withLock {
@@ -1139,16 +1162,18 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
         val cover = if (!WebAddress.isAllowed(source)) null else withTimeoutOrNull(8_000) {
             val tabs = (application as ElainaApplication).tabs.items
             val id = PixivNovel.novelId(source)
-            val url = if (id == null) {
-                tabs.firstOrNull { it.state.url.substringBefore('#') == source.substringBefore('#') }
+            val canLoad: suspend (String) -> Boolean = { coverImages.load(it, attemptedAt) }
+            if (id == null) {
+                val url = tabs.firstOrNull { it.state.url.substringBefore('#') == source.substringBefore('#') }
                     ?.readOpenGraphCover(source) ?: fetchOpenGraphCover(source)
+                url?.takeIf { canLoad(it) }
             } else {
                 val detail = tabs.firstOrNull { PixivNovel.novelId(it.state.url) == id && !it.state.loading && it.state.error == null }
                 val pixiv = tabs.firstOrNull { PixivNovel.isOrigin(it.state.url) && !it.state.loading && it.state.error == null }
-                if (detail != null) detail.readPixivCover(id)
-                else pixiv?.readPixivCover(id) ?: withTemporaryPixiv(PixivNovel.url(id)) { it.readPixivCover(id) }
+                if (detail != null) detail.readPixivCover(id, canLoad)
+                else pixiv?.readPixivCover(id, canLoad)
+                    ?: withTemporaryPixiv(PixivNovel.url(id)) { it.readPixivCover(id, canLoad) }
             }
-            url?.takeIf { coverImages.load(it, attemptedAt) }
         }
         return LibraryCover(cover, attemptedAt)
     }
@@ -1597,13 +1622,23 @@ internal class ReadingViewModel(private val application: Application) : AndroidV
     private fun validPosition(article: ReadableArticle, bookmark: Bookmark): Boolean =
         article.chapters.getOrNull(bookmark.chapter)?.paragraphs?.getOrNull(bookmark.paragraph) != null
 
+    private fun savedPosition(id: String, article: ReadableArticle): Bookmark? =
+        workProgress.value[Bookmark.workKey(id, article.sourceUrl)]?.takeUnless(WorkProgress::completed)?.let {
+            Bookmark(id, article.title, article.sourceUrl, "", it.chapter, it.paragraph, it.part, it.offsetMs,
+                it.positionMs, it.voiceId, it.speed, it.heardAt, segmentLength = it.segmentLength)
+        }?.takeIf { it.hasListeningProgress() && validPosition(article, it) }
+
+    private fun setRestoredSpeed(savedSpeed: Float) {
+        val speed = savedSpeed.coerceIn(0.8f, 2.5f)
+        player.setPlaybackSpeed(speed)
+        mutableState.update { it.copy(speed = speed) }
+    }
+
     private fun restore(bookmark: Bookmark, article: ReadableArticle, queueId: String? = null) {
         resetPageChain(article)
         showArticle(article)
         val voice = Voice.fromId(bookmark.voiceId)
-        val speed = bookmark.speed.coerceIn(0.8f, 2.5f)
-        player.setPlaybackSpeed(speed)
-        mutableState.update { it.copy(speed = speed) }
+        setRestoredSpeed(bookmark.speed)
         val tabs = (application as ElainaApplication).tabs
         val source = article.sourceUrl
         readingTab = if (source == null) null else tabs.items.firstOrNull { it.state.url == source }

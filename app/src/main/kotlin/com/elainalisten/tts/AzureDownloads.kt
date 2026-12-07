@@ -39,6 +39,8 @@ internal data class DownloadItem(
     val sourceUrl: String? = null,
     val series: PixivSeries? = null,
     val characterCount: Int? = null,
+    val workKey: String,
+    val paragraphCounts: List<Int>,
 ) {
     val complete: Boolean get() = ready == total
 }
@@ -287,7 +289,8 @@ internal class AzureDownloads(
             val article = archive.content.article
             DownloadItem(archive.id, article.title, archive.content.voice,
                 archive.file.length(), archive.records.size, archive.total, running?.first == archive.id,
-                failures[archive.id], article.sourceUrl, article.pixivSeries, archive.characterCount)
+                failures[archive.id], article.sourceUrl, article.pixivSeries, archive.characterCount,
+                archive.workKey, archive.paragraphCounts)
         }
     }
 
@@ -303,6 +306,8 @@ internal class AzureDownloads(
     ) {
         val id: String get() = file.nameWithoutExtension
         val characterCount = content.article.characterCount
+        val workKey = Bookmark.workKey(Bookmark.idFor(content.article), content.article.sourceUrl)
+        val paragraphCounts = content.article.chapters.map { it.paragraphs.size }
         val records = mutableListOf<Record>()
         val total: Int get() = chapterStarts.last()
         val complete: Boolean get() = records.size == total

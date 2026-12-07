@@ -469,6 +469,10 @@ internal fun ElainaApp(
                         if (destination == Destination.Browser) {
                             BrowserTabActions(tabs) { scope.launch { snackbar.showSnackbar(limit) } }
                         }
+                        if (destination == Destination.Article || destination == Destination.ReadingArticle ||
+                            destination == Destination.SavedArticle || destination == Destination.DownloadArticle) {
+                            ReaderAppearanceMenu(appearance)
+                        }
                         if (destination == Destination.My || destination == Destination.Browser) {
                             IconButton(onClick = { open(Destination.Settings) }) {
                                 Icon(
@@ -666,7 +670,7 @@ internal fun ElainaApp(
                 val article by reading.preview.collectAsStateWithLifecycle()
                 article?.let { content ->
                     WatchCatalog(content.pixivSeries)
-                    ArticlePage(content, libraryActions(content), floatingActions = false) { chapter, paragraph ->
+                    ArticlePage(content, appearance, libraryActions(content), floatingActions = false) { chapter, paragraph ->
                         reading.playArticle(content, chapter, paragraph)
                         navController.popBackStack(Destination.Browser.route, inclusive = false)
                         select(Destination.Player)
@@ -692,10 +696,11 @@ internal fun ElainaApp(
                 })
             }
             composable(Destination.Downloads.route) {
-                DownloadsPage(reading.downloads, catalogs, onPlay = { id ->
+                val progress by reading.workProgress.collectAsStateWithLifecycle()
+                DownloadsPage(reading.downloads, catalogs, progress, onPlay = { id, resume ->
                     scope.launch {
                         reading.downloads.article(id)?.let { content ->
-                            reading.playDownloaded(content)
+                            reading.playDownloaded(content, resumeSaved = resume)
                             select(Destination.Player)
                         }
                     }
@@ -712,7 +717,7 @@ internal fun ElainaApp(
                 }
                 content?.let { download ->
                     val canPlay = items.any { it.id == id && it.complete }
-                    ArticlePage(download.article, libraryActions(download.article), reading = reading,
+                    ArticlePage(download.article, appearance, libraryActions(download.article), reading = reading,
                         seriesChapter = isSeriesChapter(download.article), downloadSource = download,
                         onRead = if (!canPlay) null else {
                             { chapter, paragraph ->
@@ -773,7 +778,7 @@ internal fun ElainaApp(
                 val state by reading.state.collectAsStateWithLifecycle()
                 state.article?.let { article ->
                     WatchCatalog(article.pixivSeries)
-                    ArticlePage(article, libraryActions(article),
+                    ArticlePage(article, appearance, libraryActions(article),
                         currentParagraph = state.chapterIndex to state.paragraphIndex,
                         currentSentence = state.sentenceRange,
                         onOpenSource = { url -> if (tabs.current.open(url)) select(Destination.Browser) },
@@ -838,7 +843,7 @@ internal fun ElainaApp(
                     val state by reading.state.collectAsStateWithLifecycle()
                     val active = state.takeIf { it.article == content }
                     WatchCatalog(content.pixivSeries)
-                    ArticlePage(content, libraryActions(content),
+                    ArticlePage(content, appearance, libraryActions(content),
                         currentParagraph = active?.let { it.chapterIndex to it.paragraphIndex },
                         currentSentence = active?.sentenceRange,
                         onOpenSource = { url -> if (tabs.current.open(url)) select(Destination.Browser) },

@@ -3,9 +3,11 @@ package com.elainalisten
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.elainalisten.article.Chapter
 import com.elainalisten.article.ReadableArticle
 import com.elainalisten.data.Bookmark
@@ -60,7 +62,9 @@ class AzureDownloadsTest {
             awaitText("预估耗时", substring = true)
             compose.onNodeWithTag("confirm-article-download").performClick()
             compose.waitUntil(10_000) { app.downloads.items.value.any { it.title == title && it.complete && !it.downloading } }
-            awaitText(activity.getString(R.string.download_play))
+            val download = app.downloads.items.value.single { it.title == title }
+            val play = compose.onNodeWithTag("download-play-${download.id}")
+            play.performScrollTo().assertIsDisplayed()
             assertEquals(4, networkCalls.get())
 
             app.azureSpeechOverride = {
@@ -71,13 +75,12 @@ class AzureDownloadsTest {
             awaitText(text)
             compose.onNodeWithText(text).assertIsDisplayed()
             compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            compose.onNodeWithText(activity.getString(R.string.download_play)).performClick()
+            play.performScrollTo().performClick()
             compose.waitUntil(10_000) { reading.state.value.playing && reading.state.value.article?.title == title }
             compose.waitUntil(10_000) { reading.state.value.readyParts == 3 }
             assertEquals(4, networkCalls.get())
-            compose.onNodeWithTag("tab-home").performClick()
-            compose.onNodeWithTag("home-downloads").assertIsDisplayed().performClick()
-            awaitText(activity.getString(R.string.download_play))
+            compose.onNodeWithContentDescription(activity.getString(R.string.navigate_back)).performClick()
+            play.performScrollTo().assertIsDisplayed()
         } finally {
             compose.runOnIdle { reading.pause() }
             runBlocking { reading.removeBookmark(Bookmark.idFor(article)) }

@@ -172,6 +172,8 @@
     <string name="download_failed">下载失败（%1$d/%2$d 段）</string>
     <string name="download_paused">已暂停（%1$d/%2$d 段）</string>
     <string name="download_play">离线播放</string>
+    <string name="download_play_continue">继续离线听 · 第 %1$d 章</string>
+    <string name="download_play_restart">从头播放</string>
     <string name="download_cancel">取消下载</string>
     <string name="download_resume">继续下载</string>
     <string name="download_delete">删除下载</string>
@@ -331,7 +333,7 @@
     <string name="full_translation_storage_error">保存译文失败，请重试。</string>
     <string name="full_translation_original">原文</string>
     <string name="full_translation_result">译文</string>
-    <string name="full_translation_listening">译文 · 离线中文语音</string>
+    <string name="full_translation_listening">译文 · %1$s</string>
     <string name="cache_translation_audio">译文音频缓存：%1$.1f MB</string>
     <string name="bookmark_position">第 %1$d 章 · 第 %2$d 段</string>
     <string name="mcp_title">MCP 连接</string>
@@ -350,6 +352,14 @@
     <string name="mcp_allow_delete">确认删除</string>
     <string name="mcp_refuse_delete">拒绝</string>
     <string name="read_original">查看原文</string>
+    <string name="reader_settings">阅读设置</string>
+    <string name="reader_background_follow_app">跟随应用外观</string>
+    <string name="reader_background_light">浅色背景</string>
+    <string name="reader_background_sepia">护眼纸色</string>
+    <string name="reader_background_dark">深色背景</string>
+    <string name="reader_return_to_playback">回到朗读位置</string>
+    <string name="reader_listen_translation">朗读译文</string>
+    <string name="reader_listen_original">朗读原文</string>
     <string name="read_source_site">打开来源网页</string>
     <string name="segment_length">每段最多 %1$d 字</string>
     <string name="player_estimate_label">预计总时长</string>

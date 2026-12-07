@@ -234,9 +234,9 @@ internal class BrowserSession(
     suspend fun readPixivCatalog(id: String, includeUnavailable: Boolean = false): List<PixivEntry>? =
         pixivReader(state)?.catalog(id, includeUnavailable)
 
-    suspend fun readPixivCover(id: String): String? {
+    suspend fun readPixivCover(id: String, canLoad: suspend (String) -> Boolean): String? {
         val page = state
-        return pixivReader(page)?.cover(id, onDetail = PixivNovel.novelId(page.url) == id)
+        return pixivReader(page)?.cover(id, onDetail = PixivNovel.novelId(page.url) == id, canLoad)
     }
 
     suspend fun readOpenGraphCover(source: String): String? {

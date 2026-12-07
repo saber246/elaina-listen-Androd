@@ -110,7 +110,7 @@ internal fun PlayerPage(
     val storedCover = if (queued?.coverUrl != null && (saved?.coverUrl == null || state.queueEntryId == queued.id)) {
         LibraryCover(queued.coverUrl, queued.coverAttemptedAt)
     } else saved?.coverUrl?.let { LibraryCover(it, saved.coverAttemptedAt) }
-    val source = article.sourceUrl.takeIf { saved?.coverAttemptedAt == null && queued?.coverAttemptedAt == null }
+    val source = article.sourceUrl
     val preview by produceState<Pair<String, LibraryCover?>?>(null, source, storedCover) {
         value = source?.takeIf { storedCover == null }?.let { it to reading.previewCover(it) }
     }
@@ -134,7 +134,7 @@ internal fun PlayerPage(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = landscape || maxHeight < 620.dp
         val coverModifier = Modifier.size(200.dp, 267.dp)
-        CoverImage(cover?.coverUrl, cover?.coverAttemptedAt, Modifier.matchParentSize().blur(28.dp))
+        CoverImage(cover?.coverUrl, cover?.coverAttemptedAt, Modifier.matchParentSize().blur(28.dp), article.sourceUrl)
         Box(Modifier.matchParentSize().background(
             Brush.verticalGradient(listOf(colors.background.copy(alpha = 0.70f), colors.background))))
         Column(
@@ -146,7 +146,7 @@ internal fun PlayerPage(
             Column(Modifier.widthIn(max = 600.dp).fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CoverImage(cover?.coverUrl, cover?.coverAttemptedAt, coverModifier.testTag("player-cover"))
+                CoverImage(cover?.coverUrl, cover?.coverAttemptedAt, coverModifier.testTag("player-cover"), article.sourceUrl)
                 if (article.incomplete) {
                     Text(stringResource(R.string.pixiv_partial), color = colors.error)
                 } else {
@@ -167,7 +167,9 @@ internal fun PlayerPage(
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(stringResource(R.string.player_chapter_label, state.chapterIndex + 1, chapter.title),
                     style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (state.translationId != null) Text(stringResource(R.string.full_translation_listening))
+                if (state.translationId != null) {
+                    Text(stringResource(R.string.full_translation_listening, stringResource(state.voice.label)))
+                }
                 PlaybackStatus(state)
                 PlaybackDock(state, primary, reading::seekTo, reading::seekBy,
                     onUnavailable = { scope.launch { snackbar.showSnackbar(unavailable) } },

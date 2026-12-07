@@ -11,10 +11,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 internal class PixivPageReader(private val evaluate: suspend (String) -> JSONObject?) {
-    suspend fun cover(id: String, onDetail: Boolean): String? {
+    suspend fun cover(id: String, onDetail: Boolean, canLoad: suspend (String) -> Boolean): String? {
         val safeId = PixivNovel.validId(id) ?: return null
+        val checked = mutableSetOf<String>()
+        suspend fun usable(url: String?) = url?.takeIf { isCoverUrl(it) && checked.add(it) && canLoad(it) }
         if (onDetail) {
-            evaluate("""
+            val preloaded = evaluate("""
                 (() => {
                     if (!['https://www.pixiv.net', 'https://pixiv.net'].includes(location.origin)) return null;
                     const meta = document.querySelector('meta[name="meta-preload-data"],meta#meta-preload-data');
@@ -23,30 +25,21 @@ internal class PixivPageReader(private val evaluate: suspend (String) -> JSONObj
                         return {coverUrl: JSON.parse(meta.content).novel?.['$safeId']?.coverUrl};
                     } catch (_) { return null; }
                 })()
-            """.trimIndent())?.optString("coverUrl")?.takeIf(::isCoverUrl)?.let { return it }
+            """.trimIndent())?.optString("coverUrl")
+            usable(preloaded)?.let { return it }
         }
-        response("/ajax/novel/$safeId")?.optJSONObject("body")?.optString("coverUrl")
-            ?.takeIf(::isCoverUrl)?.let { return it }
+        val remote = response("/ajax/novel/$safeId")?.optJSONObject("body")?.optString("coverUrl")
+        usable(remote)?.let { return it }
         if (!onDetail) return null
-        return evaluate("""
+        val page = evaluate("""
             (() => {
                 if (!['https://www.pixiv.net', 'https://pixiv.net'].includes(location.origin)) return null;
-                for (const img of document.images) {
-                    try {
-                        if (img.closest('header, nav, aside, footer')) continue;
-                        const src = img.currentSrc || img.getAttribute('src') || img.getAttribute('data-src');
-                        if (!src) continue;
-                        const url = new URL(src, location.href);
-                        if (url.protocol === 'https:' &&
-                            (url.origin === location.origin || url.hostname.endsWith('.pximg.net')) &&
-                            !/\/(?:user-profile|profile|common|logo|favicon|emoji)[\/_\-.]|\.ico$/i.test(url.pathname)) {
-                            return {coverUrl: url.href};
-                        }
-                    } catch (_) {}
-                }
-                return null;
+                const image = document.querySelector('meta[property="og:image"][content]')?.content?.trim();
+                try { return image ? {coverUrl: new URL(image, location.href).href} : null; }
+                catch (_) { return null; }
             })()
-        """.trimIndent())?.optString("coverUrl")?.takeIf(::isCoverUrl)
+        """.trimIndent())?.optString("coverUrl")
+        return usable(page)
     }
 
     private fun isCoverUrl(url: String): Boolean = WebAddress.isAllowed(url) &&

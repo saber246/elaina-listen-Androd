@@ -40,6 +40,7 @@ import com.elainalisten.article.PixivNovel
 import com.elainalisten.article.PixivSeries
 import com.elainalisten.article.ReadableArticle
 import com.elainalisten.data.PixivCatalog
+import com.elainalisten.data.WorkProgress
 import com.elainalisten.tts.AzureDownloads
 import com.elainalisten.tts.DownloadEstimate
 import com.elainalisten.tts.DownloadItem
@@ -139,7 +140,8 @@ internal fun SeriesDownloadDialog(
 internal fun DownloadsPage(
     downloads: AzureDownloads,
     catalogs: Map<String, PixivCatalog>,
-    onPlay: (String) -> Unit,
+    progress: Map<String, WorkProgress>,
+    onPlay: (id: String, resume: Boolean) -> Unit,
     onOriginal: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -175,10 +177,14 @@ internal fun DownloadsPage(
         list.scrollToItem(0)
     }
     val downloadCard: @Composable (DownloadItem, PixivSeries?) -> Unit = { item, episode ->
-        val primary = { if (item.complete) onPlay(item.id) else onOriginal(item.id) }
+        val resumeChapter = progress[item.workKey]?.takeIf {
+            !it.completed && it.paragraph in 0 until item.paragraphCounts.getOrElse(it.chapter) { 0 } &&
+                (it.chapter > 0 || it.paragraph > 0 || it.part > 0 || it.offsetMs > 0 || it.positionMs > 0)
+        }?.chapter
+        val primary = { if (item.complete) onPlay(item.id, resumeChapter != null) else onOriginal(item.id) }
         val details: @Composable () -> Unit = {
-            DownloadDetails(item, busy, series?.running == true,
-                onPlay = { onPlay(item.id) }, onOriginal = { onOriginal(item.id) },
+            DownloadDetails(item, busy, series?.running == true, resumeChapter,
+                onPlay = primary, onRestart = { onPlay(item.id, false) }, onOriginal = { onOriginal(item.id) },
                 onCancel = { downloads.cancel(item.id) }, onResume = { downloads.resume(item.id) },
                 onDelete = { deleting = item })
         }
@@ -284,8 +290,9 @@ private const val downloadPageSize = 10
 
 @Composable
 private fun DownloadDetails(
-    item: DownloadItem, busy: Boolean, seriesRunning: Boolean,
-    onPlay: () -> Unit, onOriginal: () -> Unit, onCancel: () -> Unit, onResume: () -> Unit, onDelete: () -> Unit,
+    item: DownloadItem, busy: Boolean, seriesRunning: Boolean, resumeChapter: Int?,
+    onPlay: () -> Unit, onRestart: () -> Unit, onOriginal: () -> Unit,
+    onCancel: () -> Unit, onResume: () -> Unit, onDelete: () -> Unit,
 ) {
     val context = LocalContext.current
     Column(Modifier.padding(top = 6.dp, end = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -313,8 +320,9 @@ private fun DownloadDetails(
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when {
-                item.complete -> Button(onClick = onPlay) {
-                    Text(stringResource(R.string.download_play))
+                item.complete -> Button(onClick = onPlay, modifier = Modifier.testTag("download-play-${item.id}")) {
+                    Text(if (resumeChapter == null) stringResource(R.string.download_play)
+                        else stringResource(R.string.download_play_continue, resumeChapter + 1))
                 }
                 item.downloading -> TextButton(onClick = onCancel, enabled = !seriesRunning) {
                     Text(stringResource(R.string.download_cancel))
@@ -322,6 +330,9 @@ private fun DownloadDetails(
                 else -> Button(onClick = onResume, enabled = !busy) {
                     Text(stringResource(R.string.download_resume))
                 }
+            }
+            if (item.complete && resumeChapter != null) {
+                TextButton(onClick = onRestart) { Text(stringResource(R.string.download_play_restart)) }
             }
             TextButton(onClick = onOriginal) { Text(stringResource(R.string.read_original)) }
             TextButton(onClick = onDelete, enabled = !item.downloading) {
