@@ -1,7 +1,54 @@
 package com.elainalisten.ai
 
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
+
+internal fun parseStoryJson(raw: String): JSONObject = parseStoryJson(raw) { candidate ->
+    try {
+        JSONObject(candidate)
+    } catch (_: JSONException) {
+        null
+    }
+}
+
+internal fun <T : Any> parseStoryJson(raw: String, decode: (String) -> T?): T {
+    var start = -1
+    var depth = 0
+    var quoted = false
+    var escaped = false
+    for ((index, char) in raw.withIndex()) {
+        if (depth == 0) {
+            if (char == '{') {
+                val first = raw.firstNonWhitespaceAfter(index) ?: continue
+                if (first != '"' && first != '}') continue
+                start = index
+                depth = 1
+            }
+        } else if (quoted) {
+            when {
+                escaped -> escaped = false
+                char == '\\' -> escaped = true
+                char == '"' -> quoted = false
+            }
+        } else when (char) {
+            '"' -> quoted = true
+            '{' -> depth++
+            '}' -> {
+                depth--
+                if (depth == 0) decode(raw.substring(start, index + 1))?.let { return it }
+            }
+        }
+    }
+    throw AiFailure("服务返回的 JSON 结构无效。")
+}
+
+private fun String.firstNonWhitespaceAfter(index: Int): Char? {
+    for (next in index + 1 until length) {
+        if (!this[next].isWhitespace()) return this[next]
+    }
+    return null
+}
 
 internal fun JSONObject.required(key: String): String =
     (opt(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }

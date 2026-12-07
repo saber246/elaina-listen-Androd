@@ -1,5 +1,6 @@
 package com.elainalisten.ai
 
+import android.util.Log
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,11 +21,7 @@ internal class StoryGenerationController(
 
     suspend fun json(prompt: AiPrompt): JSONObject {
         if (!enabled()) throw AiFailure("请先开启 AI 功能。")
-        return try {
-            JSONObject(request(prompt))
-        } catch (_: JSONException) {
-            throw AiFailure("服务返回的 JSON 结构无效。")
-        }
+        return parseStoryJson(request(prompt))
     }
 
     suspend fun createDraft(basis: String): String {
@@ -46,8 +43,10 @@ internal class StoryGenerationController(
         dao.saveProfile(profile)
     }
 
-    suspend fun previewChapter(story: Story, chapter: StoryChapter, original: String, append: Boolean): StoryBody {
-        val mode = if (append) "续写本章正文" else "重写整个章节"
+    suspend fun previewChapter(
+        story: Story, chapter: StoryChapter, original: String, append: Boolean,
+        mode: String = if (append) "续写本章正文" else "重写整个章节",
+    ): StoryBody {
         val response = json(chapterPrompt(story, chapter, mode, original))
         val generated = response.required("body")
         return StoryBody(if (append && original.isNotBlank()) "$original\n\n$generated" else generated,
@@ -77,11 +76,17 @@ internal class StoryGenerationController(
                     if (story.work.outline.isBlank() || chapter.title.isBlank() || chapter.outline.isBlank()) {
                         throw AiFailure("请先补全总大纲、章节标题和章节大纲。")
                     }
-                    val result = previewChapter(story, chapter, "", append = false)
+                    val limit = storyLimit(chapter.target)
+                    val generated = previewChapter(story, chapter, "", append = false)
+                    val result = if (storyWords(generated.body) > limit) {
+                        currentCoroutineContext().ensureActive()
+                        previewChapter(story, chapter, generated.body, append = false,
+                            mode = "压缩本章正文至不超过 ${chapter.target} 字，保留情节")
+                    } else generated
                     val body = result.body
                     val summary = result.summary
                     val words = storyWords(body)
-                    if (words > storyLimit(chapter.target)) throw AiFailure("正文超过 ${storyLimit(chapter.target)} 字。")
+                    if (words > limit) throw AiFailure("正文超过 $limit 字。")
                     currentCoroutineContext().ensureActive()
                     dao.edit(id) { latest ->
                         latest.copy(chapters = latest.chapters.map {
@@ -123,5 +128,14 @@ internal class StoryGenerationController(
 internal fun storyError(failure: Exception): String = when (failure) {
     is AiFailure -> failure.description
     is JSONException -> "服务返回的 JSON 结构无效。"
-    else -> "操作失败，已有内容已保留。"
+    else -> {
+        // Arbitrary exception messages may echo supplied content or credentials.
+        val message = when (val original = failure.message) {
+            null -> "(无消息)"
+            "Check failed.", "Required value was null.", "Failed requirement." -> original
+            else -> "(消息已隐去)"
+        }
+        Log.w("StoryGeneration", "${failure.javaClass.name}: $message")
+        "操作失败，已有内容已保留。"
+    }
 }
