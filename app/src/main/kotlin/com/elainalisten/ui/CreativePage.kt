@@ -1,267 +1,213 @@
 package com.elainalisten.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.*
-import androidx.compose.ui.Alignment
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.elainalisten.ElainaApplication
 import com.elainalisten.R
 import com.elainalisten.ai.*
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-
-private data class CreativeListItem(
-    val id: String,
-    val title: String,
-    val updatedAt: Long,
-    val outline: Boolean,
-    val open: () -> Unit,
-    val rename: suspend (String) -> Unit,
-    val delete: suspend () -> Unit,
-)
-
-internal enum class CreativeCreateRequest { Draft, Outline }
+import kotlinx.coroutines.*
 
 @Composable
 internal fun CreativePage(
     onSettings: () -> Unit,
-    createRequest: CreativeCreateRequest?,
+    createRequest: Boolean,
     onCreateConsumed: () -> Unit,
-    onEditorStateChanged: (editing: Boolean, busy: Boolean) -> Unit,
+    onEditorStateChanged: (Boolean) -> Unit,
 ) {
     val app = LocalContext.current.applicationContext as ElainaApplication
-    val dao = app.database.creative()
-    val projects by remember(dao) { dao.projects() }.collectAsStateWithLifecycle(emptyList())
-    val outlines = app.database.outlines()
-    val planned by remember(outlines) { outlines.projects() }.collectAsStateWithLifecycle(emptyList())
-    var opened by remember { mutableStateOf<CreativeProject?>(null) }
-    var openedOutline by remember { mutableStateOf<OutlineProject?>(null) }
-    val scope = rememberCoroutineScope()
-    var editing by remember { mutableStateOf<CreativeListItem?>(null) }
-    var removing by remember { mutableStateOf<CreativeListItem?>(null) }
+    val dao = app.database.stories()
+    val generation = app.storyGeneration
+    val enabled by app.aiSettings.enabled.collectAsStateWithLifecycle()
+    val stories by remember(dao) { dao.stories() }.collectAsStateWithLifecycle(emptyList())
+    var creating by rememberSaveable { mutableStateOf(false) }
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
+    var chapterId by rememberSaveable { mutableStateOf<String?>(null) }
+    var outline by rememberSaveable { mutableStateOf(false) }
+    var rename by remember { mutableStateOf<StoryWork?>(null) }
+    var remove by remember { mutableStateOf<StoryWork?>(null) }
     var name by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
+    val actions = rememberStoryActions()
 
-    fun update(work: suspend () -> Unit) {
+    SideEffect { onEditorStateChanged(creating || opened != null) }
+    LaunchedEffect(createRequest) {
+        if (createRequest) {
+            creating = true
+            onCreateConsumed()
+        }
+    }
+    fun closeWork() {
+        opened = null
+        chapterId = null
+        outline = false
+    }
+    BackHandler(creating || opened != null) {
+        when {
+            creating -> creating = false
+            outline -> outline = false
+            else -> closeWork()
+        }
+    }
+
+    if (creating) {
+        StoryReferencePicker(dao, generation, enabled, onSettings, { creating = false }) {
+            opened = it
+            creating = false
+        }
+        return
+    }
+    if (opened != null) {
+        val story = stories.firstOrNull { it.work.id == opened } ?: return
+        val chapter = story.chapters.firstOrNull { it.id == chapterId }
+        key(story.work.id) {
+            when {
+                chapter != null -> key(chapter.id) {
+                    StoryChapterPage(dao, generation, story, chapter, enabled) { chapterId = null }
+                }
+                story.work.stage == StoryStage.Draft.name -> StoryDraftPage(dao, generation, story, enabled, ::closeWork)
+                outline || story.work.stage == StoryStage.Outline.name ->
+                    StoryOutlinePage(dao, generation, story, enabled, {
+                        if (story.work.stage == StoryStage.Outline.name) closeWork() else outline = false
+                    }) { outline = false }
+                else -> StoryGenerationPage(generation, story, enabled, ::closeWork, { outline = true }) { chapterId = it }
+            }
+        }
+        return
+    }
+
+    val date = remember { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT) }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (stories.isEmpty()) item { Text("还没有创作作品") }
+        if (actions.error != null) item { StoryFeedback(actions) }
+        items(stories, key = { it.work.id }) { story ->
+            Card(onClick = { opened = story.work.id }, modifier = Modifier.fillMaxWidth(), colors = filledCardColors()) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(story.work.title, style = MaterialTheme.typography.titleMedium)
+                        Text(StoryStage.valueOf(story.work.stage).label)
+                        Text("${story.chapters.count { it.body.isNotBlank() || it.manual }} / ${story.chapters.size} 章 · 实际 ${story.words} 字")
+                        Text(date.format(java.util.Date(story.work.updatedAt)), style = MaterialTheme.typography.bodySmall)
+                    }
+                    LibraryCardMenu("creative-menu-" + story.work.id,
+                        LibraryMenuAction(R.string.creative_rename) { name = story.work.title; rename = story.work },
+                        LibraryMenuAction(R.string.creative_delete) { remove = story.work }, enabled = !actions.busy)
+                }
+            }
+        }
+    }
+    rename?.let { work ->
+        AlertDialog(onDismissRequest = { rename = null }, title = { Text("重命名") },
+            text = { StoryField(name, { name = it }, "作品名称") },
+            confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = {
+                actions.run { dao.edit(work.id) { it.copy(work = it.work.copy(title = name.trim())) }; rename = null }
+            }) { Text("保存") } },
+            dismissButton = { TextButton(onClick = { rename = null }) { Text("取消") } })
+    }
+    remove?.let { work ->
+        ConfirmRemoval(R.string.creative_delete, "删除《${work.title}》将同时删除其人物、大纲和全部章节正文。", {
+            remove = null
+        }) {
+            remove = null
+            generation.cancel(work.id)
+            actions.run { dao.delete(work.id) }
+        }
+    }
+}
+
+internal class StoryActions(private val scope: CoroutineScope) {
+    var busy by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    private var job: Job? = null
+
+    fun run(block: suspend () -> Unit) {
+        if (busy) return
         busy = true
-        failed = false
-        scope.launch {
+        error = null
+        job = scope.launch {
             try {
-                work()
+                block()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                failed = true
+            } catch (failure: Exception) {
+                error = storyError(failure)
             } finally {
                 busy = false
             }
         }
     }
 
-    val current = opened
-    val outline = openedOutline
-    SideEffect { onEditorStateChanged(current != null || outline != null, busy) }
-    LaunchedEffect(createRequest) {
-        if (createRequest != null) {
-            onCreateConsumed()
-            if (!busy && opened == null && openedOutline == null) {
-                update {
-                    when (createRequest) {
-                        CreativeCreateRequest.Draft -> opened = CreativeProject().also { dao.save(it) }
-                        CreativeCreateRequest.Outline -> openedOutline = OutlineProject().also { outlines.saveDraft(it) }
-                    }
-                }
-            }
-        }
-    }
-    if (current != null) {
-        key(current.id) { ContinuationEditor(app, current, onClose = { opened = null }, onSettings) }
-        return
-    }
-    if (outline != null) {
-        key(outline.id) { OutlinePage(app, outline, onClose = { openedOutline = null }) }
-        return
-    }
-    val recent = projects.map {
-        CreativeListItem(it.id, it.title, it.updatedAt, false, { opened = it },
-            { title -> dao.save(it.copy(title = title, updatedAt = System.currentTimeMillis())) },
-            { dao.delete(it.id) })
-    } + planned.map {
-        CreativeListItem(it.id, it.title, it.updatedAt, true, { openedOutline = it },
-            { title -> outlines.find(it.id)?.let { project ->
-                outlines.store(project.copy(title = title, updatedAt = System.currentTimeMillis()))
-            } },
-            { outlines.delete(it.id) })
-    }
-    val date = remember { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT) }
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (recent.isEmpty()) item { Text(stringResource(R.string.creative_empty)) }
-        if (failed) item { Text(stringResource(R.string.creative_update_failed), color = MaterialTheme.colorScheme.error) }
-        items(recent.sortedByDescending { it.updatedAt }, key = { (if (it.outline) "outline-" else "draft-") + it.id }) { entry ->
-            Card(onClick = entry.open, enabled = !busy, modifier = Modifier.fillMaxWidth(), colors = filledCardColors()) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(entry.title.ifBlank { stringResource(if (entry.outline) R.string.creative_unnamed_outline
-                            else R.string.creative_unnamed_draft) }, style = MaterialTheme.typography.titleMedium)
-                        Text(stringResource(if (entry.outline) R.string.creative_type_outline else R.string.creative_type_draft),
-                            style = MaterialTheme.typography.labelMedium)
-                        Text(date.format(java.util.Date(entry.updatedAt)), style = MaterialTheme.typography.bodySmall)
-                    }
-                    LibraryCardMenu("creative-menu-" + entry.id,
-                        LibraryMenuAction(R.string.creative_rename) { name = entry.title; editing = entry },
-                        LibraryMenuAction(R.string.creative_delete) { removing = entry }, enabled = !busy)
-                }
-            }
-        }
-    }
-    editing?.let { entry ->
-        AlertDialog(onDismissRequest = { editing = null }, title = { Text(stringResource(R.string.creative_rename)) },
-            text = { OutlinedTextField(name, { name = it.take(200) }, singleLine = true) },
-            confirmButton = { TextButton(onClick = {
-                val title = name.trim()
-                editing = null
-                update { entry.rename(title) }
-            }) { Text(stringResource(R.string.creative_save)) } },
-            dismissButton = { TextButton(onClick = { editing = null }) { Text(stringResource(R.string.dismiss)) } })
-    }
-    removing?.let { entry ->
-        ConfirmRemoval(R.string.creative_delete, stringResource(if (entry.outline) R.string.creative_delete_outline
-            else R.string.creative_delete_draft), onDismiss = { removing = null }) {
-            removing = null
-            update { entry.delete() }
-        }
+    fun cancel() { job?.cancel() }
+}
+
+@Composable
+internal fun rememberStoryActions(): StoryActions {
+    val scope = rememberCoroutineScope()
+    return remember(scope) { StoryActions(scope) }
+}
+
+@Composable
+internal fun StoryFeedback(actions: StoryActions) {
+    actions.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    if (actions.busy) Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("正在处理…")
+        TextButton(onClick = actions::cancel) { Text("取消") }
     }
 }
 
 @Composable
-private fun ContinuationEditor(
-    app: ElainaApplication,
-    project: CreativeProject,
-    onClose: () -> Unit,
-    onSettings: () -> Unit,
-) {
-    var title by remember { mutableStateOf(project.title) }
-    var draft by remember { mutableStateOf(TextFieldValue(project.body, TextRange(project.body.length))) }
-    var direction by remember { mutableStateOf("") }
-    var preview by remember { mutableStateOf<ContinuationPreview?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-    val enabled by app.aiSettings.enabled.collectAsStateWithLifecycle()
-    val endpoint = app.aiSettings.endpoint(AiUse.Writing)
-    val dao = app.database.creative()
-
-    val context = LocalContext.current
-    val unnamed = stringResource(R.string.creative_unnamed_draft)
-
-    fun generate(request: Continuation, destination: AiEndpoint) {
-        busy = true
-        status = ""
-        scope.launch {
-            try {
-                preview = ContinuationPreview(request, destination, app.aiClient.complete(AiUse.Writing, destination, request.prompt()))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: AiFailure) {
-                status = failure.description
-            } finally {
-                busy = false
-            }
-        }
-    }
-
-    fun save(body: String, separate: Boolean, afterSave: () -> Unit = {}) {
-        val name = title.trim()
-        busy = true
-        scope.launch {
-            try {
-                val saved = if (separate) CreativeProject(title = context.getString(R.string.creative_copy_title, name.ifBlank { unnamed }), body = body)
-                else project.copy(title = name, body = body, updatedAt = System.currentTimeMillis())
-                dao.save(saved)
-                afterSave()
-                status = if (separate) context.getString(R.string.creative_saved_separate) else context.getString(R.string.creative_saved_here)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                status = context.getString(R.string.creative_save_failed)
-            } finally {
-                busy = false
-            }
-        }
-    }
-
-    androidx.activity.compose.BackHandler(!busy) { onClose() }
-    PageColumn {
-        TextButton(onClick = onClose, enabled = !busy) { Text(stringResource(R.string.creative_back)) }
-        OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.creative_title)) },
-            singleLine = true, enabled = !busy)
-        OutlinedTextField(draft, { draft = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.creative_body)) },
-            minLines = 5, maxLines = 14, enabled = !busy)
-        OutlinedTextField(direction, { direction = it.take(1_000) }, Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.creative_direction)) }, maxLines = 4, enabled = !busy)
-        var details by remember { mutableStateOf(false) }
-        TextButton(onClick = { details = !details }) { Text(stringResource(R.string.creative_data_details)) }
-        if (details) Text(stringResource(R.string.creative_data_scope, endpoint.name))
-        if (!enabled) TextButton(onClick = onSettings) { Text(stringResource(R.string.creative_enable)) }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { generate(Continuation(draft.text, draft.selection.start, direction), endpoint) },
-                enabled = enabled && !busy && draft.text.isNotBlank()) { Text(stringResource(R.string.creative_cursor)) }
-            Button(onClick = { generate(Continuation(draft.text, draft.text.length, direction), endpoint) },
-                enabled = enabled && !busy && draft.text.isNotBlank()) { Text(stringResource(R.string.creative_end)) }
-            TextButton(onClick = { save(draft.text, false) }, enabled = !busy && draft.text.isNotBlank()) {
-                Text(stringResource(R.string.creative_save_draft))
-            }
-        }
-        if (busy) Text(stringResource(R.string.creative_busy))
-        if (status.isNotBlank()) Text(status)
-    }
-    preview?.let { candidate ->
-        AlertDialog(
-            onDismissRequest = { if (!busy) preview = null },
-            title = { Text(stringResource(R.string.creative_preview)) },
-            text = {
-                androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(candidate.text)
-                    if (status.isNotBlank()) Text(status)
-                    TextButton(onClick = { generate(candidate.request, candidate.endpoint) }, enabled = !busy && enabled) {
-                        Text(stringResource(R.string.creative_retry))
-                    }
-                    TextButton(onClick = { save(candidate.request.insert(candidate.text), true) { preview = null } },
-                        enabled = !busy) { Text(stringResource(R.string.creative_copy)) }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val merged = candidate.request.insert(candidate.text)
-                    save(merged, false) {
-                        draft = TextFieldValue(merged, TextRange(merged.length))
-                        preview = null
-                    }
-                }, enabled = !busy && draft.text == candidate.request.original) { Text(stringResource(R.string.creative_insert)) }
-            },
-            dismissButton = { TextButton(onClick = { preview = null }, enabled = !busy) { Text(stringResource(R.string.creative_close)) } },
-        )
+internal fun StoryHeader(title: String, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = onBack) { Text("返回") }
+        Text(title, style = MaterialTheme.typography.titleLarge)
     }
 }
 
-private data class ContinuationPreview(val request: Continuation, val endpoint: AiEndpoint, val text: String)
+@Composable
+internal fun StoryField(value: String, change: (String) -> Unit, label: String) {
+    OutlinedTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) })
+}
+
+@Composable
+internal fun StoryScroll(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+}
+
+@Composable
+internal fun StoryPreview(
+    title: String,
+    text: String,
+    actions: StoryActions,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+    onRetry: (() -> Unit)? = null,
+    valid: Boolean = true,
+) {
+    AlertDialog(onDismissRequest = { if (!actions.busy) onDismiss() }, title = { Text(title) },
+        text = {
+            Column {
+                Text(text, Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()))
+                StoryFeedback(actions)
+            }
+        },
+        confirmButton = { TextButton(onClick = onConfirm, enabled = valid && !actions.busy) { Text("确认写入") } },
+        dismissButton = {
+            Row {
+                if (onRetry != null) TextButton(onClick = onRetry, enabled = !actions.busy) { Text("重试") }
+                TextButton(onClick = onDismiss, enabled = !actions.busy) { Text("取消") }
+            }
+        })
+}

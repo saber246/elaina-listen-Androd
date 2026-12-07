@@ -1,5 +1,7 @@
 package com.elainalisten
 
+import com.elainalisten.ai.StoryMigration
+
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
@@ -71,13 +73,16 @@ class RecommendationMigrationTest {
     fun v14UpgradeKeepsBookmarksQueueAndResume() = verifyUpgrade(14)
 
     @Test
-    fun v15UpgradeKeepsExistingDrafts() = verifyUpgrade(15)
+    fun v15UpgradeReplacesLegacyDrafts() = verifyUpgrade(15)
 
     @Test
-    fun v16UpgradeKeepsExistingChapters() = verifyUpgrade(16)
+    fun v16UpgradeReplacesLegacyChapters() = verifyUpgrade(16)
 
     @Test
     fun v17PhoneUpgradeKeepsSavedTranslationsAndSeedsSharedProgress() = verifyUpgrade(17)
+
+    @Test
+    fun v18UpgradeKeepsExistingLibraryDataAndReplacesCreationTables() = verifyUpgrade(18)
 
     @Test
     fun lateMetadataCannotReviveRemovedTagsAndPruningKeepsFeedback() = runBlocking {
@@ -155,10 +160,22 @@ class RecommendationMigrationTest {
                     db.execSQL("""INSERT INTO outline_chapters (projectId,number,plan,body,summary)
                         VALUES ('outline',0,'开场','已完成章节','前情摘要')""")
                 }
-                if (version == 17) {
+                if (version >= 17) {
                     db.execSQL("""INSERT INTO saved_translations
                         (workId,chapter,paragraph,original,translation,service,model,savedAt)
                         VALUES ('one',0,0,'朝','早晨','fixture','fixture',12)""")
+                }
+                if (version == 18) {
+                    db.execSQL("""INSERT INTO favorite_works
+                        (workKey,id,title,article,chapter,paragraph,part,offsetMs,positionMs,voiceId,speed,updatedAt,likedAt)
+                        SELECT id,id,title,article,chapter,paragraph,part,offsetMs,positionMs,voiceId,speed,updatedAt,25
+                        FROM bookmarks WHERE id = 'one'""")
+                    db.execSQL("INSERT INTO user_interest_tags VALUES ('科幻',0.7,1,0,0,0)")
+                    db.execSQL("""INSERT INTO work_progress
+                        (workKey,chapter,paragraph,part,offsetMs,positionMs,voiceId,speed,segmentLength,completed,heardAt)
+                        VALUES ('one',1,2,3,4,513,'matcha',1,80,0,10),
+                               ('resume',2,3,1,50,1046,'matcha',1,80,0,11),
+                               ('queued',1,2,3,40,950,'matcha',1,80,0,12)""")
                 }
                 if (version >= 9) {
                     db.execSQL("INSERT INTO work_tags (workKey,pixiv,auto,manual) VALUES ('one','科幻','','悬疑')")
@@ -173,7 +190,7 @@ class RecommendationMigrationTest {
                 if (version == 13) db.execSQL("UPDATE work_tags SET manual = '旧版留下的一条很长的自定义小说标签' WHERE workKey = 'one'")
                 db.version = schema.getInt("version")
             }
-            val db = Room.databaseBuilder(context, BookmarkDatabase::class.java, name).build()
+            val db = Room.databaseBuilder(context, BookmarkDatabase::class.java, name).addMigrations(StoryMigration).build()
             try {
                 val saved = checkNotNull(db.bookmarks().find("one"))
                 assertEquals("https://example.test/cover.jpg", saved.coverUrl)
@@ -190,13 +207,8 @@ class RecommendationMigrationTest {
                     assertEquals("matcha", queued.voiceId)
                     assertEquals(950L, db.progress().find("queued")?.positionMs)
                 }
-                if (version >= 15) assertEquals("原稿", db.creative().projects().first().single().body)
-                if (version >= 16) {
-                    val chapter = db.outlines().chapters("outline").first().single()
-                    assertEquals("已完成章节", chapter.body)
-                    assertEquals("前情摘要", chapter.summary)
-                }
-                if (version == 17) {
+                assertTrue(db.stories().stories().first().isEmpty())
+                if (version >= 17) {
                     assertEquals("早晨", db.translations().forWork("one").first().single().translation)
                 }
                 if (version == 10) {
@@ -212,7 +224,12 @@ class RecommendationMigrationTest {
                     assertTrue(updated.completed)
                 } else {
                     assertEquals(null, saved.likedAt)
-                    assertTrue(db.bookmarks().favorites().isEmpty())
+                    if (version == 18) {
+                        assertEquals(25L, db.bookmarks().findFavorite("one")?.bookmark?.likedAt)
+                        assertEquals(.7, db.recommendations().interests().single { it.tag == "科幻" }.weight, .001)
+                    } else {
+                        assertTrue(db.bookmarks().favorites().isEmpty())
+                    }
                 }
                 val dao = db.recommendations()
                 if (version >= 11) {
@@ -234,7 +251,7 @@ class RecommendationMigrationTest {
                 dao.putWorks(listOf(WorkTags("one", "", "奇幻")))
                 dao.putInterests(listOf(InterestTag("奇幻", .8)))
                 assertEquals(listOf("奇幻"), dao.works().single().tags())
-                assertEquals(.8, dao.interests().single().weight, .001)
+                assertEquals(.8, dao.interests().single { it.tag == "奇幻" }.weight, .001)
             } finally { db.close() }
         } finally { context.deleteDatabase(name) }
         Unit

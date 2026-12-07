@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -408,17 +406,15 @@ internal fun ElainaApp(
     }
 
     val safeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
-    var creativeMenuOpen by remember(backStackEntry) { mutableStateOf(false) }
-    var creativeCreateRequest by remember(backStackEntry) { mutableStateOf<CreativeCreateRequest?>(null) }
+    var creativeCreateRequest by remember(backStackEntry) { mutableStateOf(false) }
     var creativeEditing by remember(backStackEntry) { mutableStateOf(false) }
-    var creativeBusy by remember(backStackEntry) { mutableStateOf(false) }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = safeInsets,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Column {
-                TopAppBar(
+                if (destination != Destination.Creative || !creativeEditing) TopAppBar(
                     modifier = if (destination == Destination.Browser) Modifier.testTag("browser-top-bar") else Modifier,
                     expandedHeight = if (destination == Destination.Browser) 48.dp else 64.dp,
                     windowInsets = safeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
@@ -440,30 +436,9 @@ internal fun ElainaApp(
                         }
                     },
                     actions = {
-                        if (destination == Destination.Creative && !creativeEditing) {
-                            Box {
-                                IconButton(
-                                    onClick = { creativeMenuOpen = true },
-                                    enabled = !creativeBusy && creativeCreateRequest == null,
-                                ) {
-                                    Icon(painterResource(R.drawable.ic_add), stringResource(R.string.creative_add))
-                                }
-                                DropdownMenu(creativeMenuOpen, onDismissRequest = { creativeMenuOpen = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.creative_new_draft)) },
-                                        onClick = {
-                                            creativeMenuOpen = false
-                                            creativeCreateRequest = CreativeCreateRequest.Draft
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.creative_new_outline)) },
-                                        onClick = {
-                                            creativeMenuOpen = false
-                                            creativeCreateRequest = CreativeCreateRequest.Outline
-                                        },
-                                    )
-                                }
+                        if (destination == Destination.Creative) {
+                            IconButton(onClick = { creativeCreateRequest = true }) {
+                                Icon(painterResource(R.drawable.ic_add), stringResource(R.string.creative_add))
                             }
                         }
                         if (destination == Destination.Browser) {
@@ -490,7 +465,7 @@ internal fun ElainaApp(
             }
         },
         bottomBar = {
-            if (destination != Destination.Player) Column {
+            if (destination != Destination.Player && (destination != Destination.Creative || !creativeEditing)) Column {
                 val playback by reading.state.collectAsStateWithLifecycle()
                 val cover = playback.bookmarkId?.let { id -> bookmarksByWork[Bookmark.workKey(id, playback.article?.sourceUrl)] }
                 val queued = allQueue.firstOrNull { it.id == playback.queueEntryId }
@@ -617,14 +592,9 @@ internal fun ElainaApp(
                 val active = entry == backStackEntry
                 CreativePage(
                     onSettings = { open(Destination.AiSettings) },
-                    createRequest = creativeCreateRequest.takeIf { active },
-                    onCreateConsumed = { if (active) creativeCreateRequest = null },
-                    onEditorStateChanged = { editing, busy ->
-                        if (active) {
-                            creativeEditing = editing
-                            creativeBusy = busy
-                        }
-                    },
+                    createRequest = active && creativeCreateRequest,
+                    onCreateConsumed = { if (active) creativeCreateRequest = false },
+                    onEditorStateChanged = { editing -> if (active) creativeEditing = editing },
                 )
             }
             composable(Destination.AiSettings.route) { AiSettingsPage() }

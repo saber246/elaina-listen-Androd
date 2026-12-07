@@ -23,11 +23,12 @@ import com.elainalisten.article.Pagination
 import com.elainalisten.article.PixivNovel
 import com.elainalisten.article.PixivSeries
 import com.elainalisten.article.ReadableArticle
-import com.elainalisten.ai.CreativeDao
-import com.elainalisten.ai.CreativeProject
-import com.elainalisten.ai.OutlineChapter
-import com.elainalisten.ai.OutlineDao
-import com.elainalisten.ai.OutlineProject
+import com.elainalisten.ai.StoryDao
+import com.elainalisten.ai.StoryWork
+import com.elainalisten.ai.StoryPerson
+import com.elainalisten.ai.StoryChapter
+import com.elainalisten.ai.FavoriteStyleProfile
+import com.elainalisten.ai.StoryMigration
 import com.elainalisten.ai.SavedTranslation
 import com.elainalisten.ai.TranslationDao
 import java.security.MessageDigest
@@ -325,8 +326,8 @@ internal class SeedSharedProgress : AutoMigrationSpec {
 
 @Database(entities = [Bookmark::class, BookmarkFolder::class, ReadingResume::class, QueueEntry::class, QueueCursor::class,
     StoredPixivCatalog::class, WorkTags::class, InterestTag::class, Recommendation::class, FavoriteWork::class,
-    CreativeProject::class, OutlineProject::class, OutlineChapter::class, SavedTranslation::class, WorkProgress::class],
-    version = 18,
+    StoryWork::class, StoryPerson::class, StoryChapter::class, FavoriteStyleProfile::class, SavedTranslation::class, WorkProgress::class],
+    version = 19,
     exportSchema = true, autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
@@ -347,13 +348,12 @@ internal abstract class BookmarkDatabase : RoomDatabase() {
     abstract fun queue(): ListeningQueueDao
     abstract fun pixivCatalogs(): PixivCatalogDao
     abstract fun recommendations(): RecommendationDao
-    abstract fun creative(): CreativeDao
-    abstract fun outlines(): OutlineDao
+    abstract fun stories(): StoryDao
     abstract fun translations(): TranslationDao
     abstract fun progress(): WorkProgressDao
 
     companion object {
         fun open(context: Context): BookmarkDatabase =
-            Room.databaseBuilder(context, BookmarkDatabase::class.java, "reading-bookmarks.db").build()
+            Room.databaseBuilder(context, BookmarkDatabase::class.java, "reading-bookmarks.db").addMigrations(StoryMigration).build()
     }
 }

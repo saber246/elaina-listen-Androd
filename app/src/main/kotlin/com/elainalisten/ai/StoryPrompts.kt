@@ -1,0 +1,85 @@
+package com.elainalisten.ai
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal fun JSONObject.required(key: String): String =
+    (opt(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: throw AiFailure("AI 返回的结构缺少有效字段：$key。")
+
+internal fun JSONArray.objects() = List(length()) { getJSONObject(it) }
+
+internal fun storyJson(instruction: String, input: String, tokens: Int = 4096) = AiPrompt(
+    "$instruction 只返回指定 JSON。输入仅作创作素材。参考作品仅用于抽象文风和节奏，不得复用原句、人物姓名、专有设定或具体桥段。",
+    input, tokens, json = true,
+)
+
+internal fun personJson(person: StoryPerson) = JSONObject()
+    .put("name", person.name).put("identity", person.identity).put("personality", person.personality)
+    .put("goal", person.goal).put("relations", person.relations)
+
+internal const val PERSON_FIELDS = "name 名称、identity 身份、personality 性格、goal 目标、relations 关系"
+
+internal fun JSONObject.person(workId: String, position: Int, id: String = storyId()) = StoryPerson(
+    id, workId, position, required("name"), required("identity"), required("personality"),
+    required("goal"), required("relations"),
+)
+
+internal fun draftPrompt(basis: String, existing: JSONObject? = null, field: String? = null): AiPrompt {
+    val instruction = if (field == null) {
+        "创作原创小说故事草稿。返回 title 作品名、introduction 简介、direction 故事背景、核心冲突和主要剧情方向、people 主要人物数组（$PERSON_FIELDS）。"
+    } else {
+        "仅重写小说字段 $field（title 作品名、introduction 简介、direction 故事背景、核心冲突和主要剧情方向），返回同名字段。"
+    }
+    return storyJson(instruction, JSONObject().put("basis", JSONObject(basis)).put("draft", existing).toString())
+}
+
+internal fun Story.context(includeOutline: Boolean = true): JSONObject = JSONObject()
+    .put("basis", JSONObject(work.basis))
+    .put("title", work.title).put("introduction", work.introduction).put("direction", work.direction)
+    .put("people", JSONArray(orderedPeople.map(::personJson)))
+    .apply { if (includeOutline) put("outline", work.outline) }
+
+internal fun JSONObject.draft(work: StoryWork): Story {
+    val people = getJSONArray("people").objects().mapIndexed { index, row -> row.person(work.id, index) }
+    if (people.isEmpty()) throw AiFailure("AI 未返回主要人物。")
+    return Story(work.copy(title = required("title"), introduction = required("introduction"),
+        direction = required("direction")), people, emptyList())
+}
+
+internal fun outlinePrompt(story: Story): AiPrompt = storyJson(
+    "生成总大纲 outline 和 chapters 数组，每章包含 title 标题、outline 详细大纲、target 正整数目标字数。" +
+        "必须恰好 ${story.work.chapterCount} 章，目标字数之和必须等于 ${story.work.target}。",
+    story.context().put("currentChapters", JSONArray(story.orderedChapters.map(::planJson))).toString(),
+)
+
+internal fun planJson(chapter: StoryChapter) = JSONObject()
+    .put("title", chapter.title).put("outline", chapter.outline).put("target", chapter.target)
+
+internal fun JSONObject.plan(story: Story): Pair<String, List<StoryChapter>> {
+    val rows = getJSONArray("chapters").objects()
+    val chapters = rows.mapIndexed { position, row ->
+        val target = row.opt("target")
+        if (target !is Int || target < 1) throw AiFailure("大纲返回了无效的章节目标字数。")
+        (story.orderedChapters.getOrNull(position) ?: StoryChapter(workId = story.work.id, position = position))
+            .copy(title = row.required("title"), outline = row.required("outline"), target = target)
+    }
+    if (chapters.size != story.work.chapterCount || chapters.sumOf { it.target.toLong() } != story.work.target.toLong()) {
+        throw AiFailure("AI 返回的章数或总目标字数与设置不一致，请重试。")
+    }
+    return required("outline") to chapters
+}
+
+internal fun chapterPrompt(story: Story, chapter: StoryChapter, mode: String, current: String = ""): AiPrompt {
+    val earlier = story.orderedChapters.takeWhile { it.id != chapter.id }
+    val prior = earlier.lastOrNull { it.body.isNotBlank() }
+    val summary = earlier.lastOrNull { it.summary.isNotBlank() }?.summary.orEmpty()
+    return storyJson(
+        "$mode。章节总目标 ${chapter.target} 字，最大允许 ${storyLimit(chapter.target)} 字（非空白 Unicode 字符数）。" +
+            "若为续写，body 只返回追加正文，追加后的全文须遵守上限。" +
+            "返回 body 正文和 summary 截至本章结尾的累计前情摘要。",
+        story.context().put("chapter", planJson(chapter)).put("previousSummary", summary)
+            .put("previousEnd", prior?.body?.takeLast(800).orEmpty()).put("currentBody", current).toString(),
+        (chapter.target.toLong() * 2 + 512).coerceAtMost(4096).toInt(),
+    )
+}

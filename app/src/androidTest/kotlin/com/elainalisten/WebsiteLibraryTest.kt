@@ -169,7 +169,7 @@ class WebsiteLibraryTest {
                     ('legacy', '旧收藏', 'https://example.test/book', '{}', 2, 4, 8, 30, 4500, 'zf_xiaoni', 1.25, 0)""")
                 db.version = 1
             }
-            val migrated = Room.databaseBuilder(context, BookmarkDatabase::class.java, name).build()
+            val migrated = Room.databaseBuilder(context, BookmarkDatabase::class.java, name).addMigrations(com.elainalisten.ai.StoryMigration).build()
             try {
                 val saved = checkNotNull(migrated.bookmarks().find("legacy"))
                 assertEquals(80, saved.segmentLength)

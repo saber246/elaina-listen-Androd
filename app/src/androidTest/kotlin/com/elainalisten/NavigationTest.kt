@@ -4,6 +4,8 @@ import android.view.KeyEvent
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -47,6 +49,15 @@ class NavigationTest {
 
         compose.onNodeWithTag("tab-browser").performClick()
         compose.onNodeWithText(text(R.string.browser_empty)).assertIsDisplayed()
+    }
+
+    @Test
+    fun creativeHomeOpensStorySetupDirectly() {
+        compose.onNodeWithTag("tab-creative").performClick()
+        compose.onNodeWithText("我的作品").assertDoesNotExist()
+        compose.onAllNodesWithContentDescription(text(R.string.creative_add)).assertCountEquals(1)
+        compose.onNodeWithContentDescription(text(R.string.creative_add)).performClick()
+        compose.onNodeWithText("AI 故事生成设置").assertIsDisplayed()
     }
 
     @Test
