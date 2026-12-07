@@ -1,5 +1,9 @@
 package com.elainalisten.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.Build
+import android.widget.Toast
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -306,6 +310,22 @@ private fun ArticleContent(
                                         onClick = {
                                             menuOpen = false
                                             selection = TranslationTarget(checkNotNull(workId), originalChapter, index, paragraph, onlyParagraph)
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.article_copy_paragraph)) },
+                                        onClick = {
+                                            menuOpen = false
+                                            val copied = try {
+                                                val clipboard = app.getSystemService(ClipboardManager::class.java)
+                                                clipboard?.setPrimaryClip(ClipData.newPlainText(null, paragraph.trim()))
+                                                clipboard != null
+                                            } catch (_: Exception) {
+                                                false
+                                            }
+                                            if (copied && Build.VERSION.SDK_INT < 33) {
+                                                Toast.makeText(app, R.string.article_copied, Toast.LENGTH_SHORT).show()
+                                            }
                                         },
                                     )
                                 }

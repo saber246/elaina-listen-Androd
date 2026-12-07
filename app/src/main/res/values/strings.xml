@@ -180,6 +180,8 @@
     <string name="download_delete_message">删除「%1$s」的下载文件？作品记录和收听进度会保留。</string>
     <string name="download_series_complete">已完成 %1$d/%2$d 个下载</string>
     <string name="article_read_paragraph">从此处开始朗读</string>
+    <string name="article_copy_paragraph">复制本段</string>
+    <string name="article_copied">已复制</string>
     <string name="dismiss">关闭</string>
     <string name="player_empty">暂无播放内容，请从浏览器提取正文或粘贴文字</string>
     <string name="player_play">播放</string>

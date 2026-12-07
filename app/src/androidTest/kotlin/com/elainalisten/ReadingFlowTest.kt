@@ -1,5 +1,6 @@
 package com.elainalisten
 
+import android.content.ClipboardManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -95,6 +96,36 @@ class ReadingFlowTest {
         compose.onNodeWithTag("player-voice-${other.id}").performScrollTo().performClick()
         awaitState { it.voice == other && !it.generating && it.readyDurationMs > 0 }
         assertNull(reader.state.value.problem)
+    }
+
+    @Test
+    fun longPressCopiesTheSelectedParagraph() {
+        val paragraph = "清晨的森林渐渐醒来，枝头落下一滴露水。她沿着河边往前走，听见远处的鸟鸣。"
+        val url = "https://example.test/copy-paragraph"
+        val html = """
+            <html><head><title>河边故事</title></head><body><article>
+            <h1>河边故事</h1><p>$paragraph</p>
+            <p>她走过木桥，忽然想起很久以前听过的故事，于是把脚步放慢，静静看了一会儿河水。</p>
+            </article></body></html>
+        """.trimIndent()
+        compose.onNodeWithTag("tab-browser").performClick()
+        val activity = compose.activity
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            (activity.application as ElainaApplication).browser.view().loadDataWithBaseURL(url, html, "text/html", "UTF-8", url)
+        }
+        val extract = compose.onNodeWithText(text(R.string.browser_extract))
+        compose.waitUntil(timeoutMillis = 20_000) {
+            runCatching { extract.assertIsEnabled() }.isSuccess
+        }
+        extract.performClick()
+        awaitText(paragraph)
+        compose.onNodeWithText(paragraph).performTouchInput { longClick() }
+        compose.onNodeWithText(text(R.string.article_copy_paragraph)).performClick()
+
+        compose.runOnIdle {
+            val clipboard = activity.getSystemService(ClipboardManager::class.java)
+            assertEquals(paragraph, clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
+        }
     }
 
     @Test
