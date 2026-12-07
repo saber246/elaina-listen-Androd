@@ -6,7 +6,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.room.withTransaction
+import com.elainalisten.ElainaApplication
 import com.elainalisten.ai.*
 
 @Composable
@@ -14,6 +17,7 @@ internal fun StoryChapterPage(
     dao: StoryDao, generation: StoryGenerationController, story: Story, chapter: StoryChapter,
     enabled: Boolean, onBack: () -> Unit,
 ) {
+    val database = (LocalContext.current.applicationContext as ElainaApplication).database
     val actions = rememberStoryActions()
     var baseline by rememberSaveable { mutableStateOf(chapter.body) }
     var body by rememberSaveable { mutableStateOf(chapter.body) }
@@ -34,9 +38,17 @@ internal fun StoryChapterPage(
         if (dirty) leave = true else onBack()
     }
     BackHandler(onBack = ::back)
-    fun save(value: String, summary: String, manual: Boolean, close: Boolean = false) {
+    fun save(value: String, aiSummary: String? = null, close: Boolean = false) {
         actions.run {
-            dao.saveBody(story.work.id, chapter.id, StoryBody(value, summary), manual)
+            if (aiSummary == null) {
+                database.withTransaction {
+                    val saved = dao.find(story.work.id)?.chapters?.firstOrNull { it.id == chapter.id }
+                        ?: throw AiFailure("章节已删除。")
+                    dao.saveBody(story.work.id, chapter.id, StoryBody(value, saved.summary), manual = true)
+                }
+            } else {
+                dao.saveBody(story.work.id, chapter.id, StoryBody(value, aiSummary), manual = false)
+            }
             baseline = value
             body = value
             candidate = null
@@ -62,7 +74,7 @@ internal fun StoryChapterPage(
             label = { Text("章节正文") }, readOnly = actions.busy)
         Text("实际 $words 字 · 目标 ${chapter.target} 字")
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Button(enabled = dirty && !actions.busy, onClick = { save(body, "", manual = true) }) { Text("保存") }
+            Button(enabled = dirty && !actions.busy, onClick = { save(body) }) { Text("保存") }
             TextButton(enabled = enabled && !actions.busy && body.isNotBlank(), onClick = { generate(true) }) {
                 Text("AI 续写")
             }
@@ -73,7 +85,7 @@ internal fun StoryChapterPage(
     if (leave) AlertDialog(
         onDismissRequest = { leave = false }, title = { Text("正文尚未保存") },
         text = { StoryFeedback(actions) },
-        confirmButton = { TextButton(enabled = !actions.busy, onClick = { save(body, "", manual = true, close = true) }) {
+        confirmButton = { TextButton(enabled = !actions.busy, onClick = { save(body, close = true) }) {
             Text("保存并返回")
         } },
         dismissButton = {
@@ -88,7 +100,7 @@ internal fun StoryChapterPage(
         StoryPreview("正文候选", "实际 $actual 字 · 目标 ${chapter.target} 字 · 上限 $limit 字" +
             (if (actual > limit) "\n候选超出上限，请重试。" else "") + "\n\n" + result.body,
             actions, onDismiss = { candidate = null }, onConfirm = {
-                save(result.body, result.summary, manual = false)
+                save(result.body, aiSummary = result.summary)
             }, onRetry = { generate(continuing) }, valid = actual <= limit)
     }
 }
