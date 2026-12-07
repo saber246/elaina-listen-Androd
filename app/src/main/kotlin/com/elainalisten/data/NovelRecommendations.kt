@@ -75,8 +75,7 @@ internal class NovelRecommendations(
         val interests = library.readInterests()
         val urls = (saved.mapNotNull(Bookmark::url) + queue.mapNotNull { it.sourceUrl }).filter(WebAddress::isAllowed)
         val now = System.currentTimeMillis()
-        val excluded = urls.map(RecommendationRank::key).toSet() + library.history()
-            .filter { RecommendationRank.recent(it, now) }.flatMap { listOfNotNull(it.workKey, it.mirrorKey) }
+        val excluded = urls.map(RecommendationRank::key).toSet()
         val series = saved.mapNotNull { it.pixivSeries()?.id }.toSet()
         val authors = RecommendationPlan.authors(works, favorites.map { Bookmark.workKey(it.id, it.url) }.toSet())
         val pending = works.pendingPixivMetadata().firstOrNull()

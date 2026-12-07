@@ -135,7 +135,7 @@
     <string name="recommend_reject_unreadable">正文无法读取</string>
     <string name="recommend_reject_evidence">小说正文证据不足</string>
     <string name="recommend_reject_metadata">作品不可用或元数据不足</string>
-    <string name="recommend_reject_excluded">已在书架、已在听单或处于推荐冷却期</string>
+    <string name="recommend_reject_excluded">已在书架或已在听单</string>
     <string name="recommend_reject_blocked">包含已屏蔽或删除的标签</string>
     <string name="recommend_reject_score">低于入榜门槛</string>
     <string name="recommend_reject_capacity">超过本批候选或展示上限</string>

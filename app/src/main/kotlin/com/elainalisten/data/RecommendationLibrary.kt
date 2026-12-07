@@ -106,8 +106,7 @@ internal class RecommendationLibrary(private val database: BookmarkDatabase) {
             val preferences = dao.interests()
             val history = dao.history()
             val feedback = RankingFeedback.from(history, System.currentTimeMillis())
-            val recentActions = history.filter { it.status != "SHOWN" && RecommendationRank.recent(it, now) }
-            val keys = excluded + currentRestrictedLinks() + recentActions.flatMap { listOfNotNull(it.workKey, it.mirrorKey) }
+            val keys = excluded + currentRestrictedLinks()
             val selection = RecommendationRank.select(candidates, preferences, authors, series, keys, now, batch, limit, feedback)
             if (selection.rows.isNotEmpty()) dao.putRecommendations(selection.rows)
             selection

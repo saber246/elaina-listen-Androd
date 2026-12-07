@@ -72,10 +72,6 @@ internal object RecommendationRank {
             .sortedWith(compareByDescending<InterestTag> { it.weight }.thenBy { it.tag }).take(20)
     }
 
-    fun recent(previous: Recommendation, now: Long): Boolean =
-        (previous.status == "DISMISSED" && now - (previous.feedbackAt ?: previous.shownAt) < 90 * dayMs) ||
-            now - previous.shownAt < 30 * dayMs
-
     fun score(
         candidate: NovelCandidate, interests: List<InterestTag>, authors: Set<String>, series: Set<String>,
         feedback: RankingFeedback = RankingFeedback(),

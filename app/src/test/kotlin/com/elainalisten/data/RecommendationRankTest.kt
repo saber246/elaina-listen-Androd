@@ -96,14 +96,8 @@ class RecommendationRankTest {
     }
 
     @Test
-    fun keyDedupAndExclusionWindows() {
+    fun keyNormalizesEquivalentUrls() {
         assertEquals(RecommendationRank.key("https://foo.test/a?b=1"), RecommendationRank.key("https://www.foo.test/a/?utm_a=3&b=1#p"))
-        val row = Recommendation("one", "title", "https://example.test", "example.test", "", "", null,
-            false, false, 30, shownAt = 0, batch = 1)
-        assertTrue(RecommendationRank.recent(row, 29 * dayMs))
-        assertFalse(RecommendationRank.recent(row, 30 * dayMs))
-        assertTrue(RecommendationRank.recent(row.copy(status = "DISMISSED", feedbackAt = dayMs), 90 * dayMs))
-        assertFalse(RecommendationRank.recent(row.copy(status = "DISMISSED", feedbackAt = dayMs), 91 * dayMs))
     }
 
     private fun select(candidates: List<NovelCandidate>, interests: List<InterestTag>, authors: Set<String> = emptySet(),
