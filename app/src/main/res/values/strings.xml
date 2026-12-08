@@ -26,7 +26,7 @@
     <string name="bookmarks_next_page">下一页</string>
     <string name="bookmarks_page_number">%1$d / %2$d</string>
     <string name="series_show_failures">查看导入失败的篇目</string>
-    <string name="app_name">elaina listen</string>
+    <string name="app_name">elaina box</string>
     <string name="nav_home">首页</string>
     <string name="nav_browser">浏览</string>
     <string name="nav_player">播放器</string>
