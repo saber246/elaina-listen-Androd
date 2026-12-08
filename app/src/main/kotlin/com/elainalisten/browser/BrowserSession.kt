@@ -57,6 +57,17 @@ internal data class BrowserState(
 
 internal data class WebReadPosition(val article: ReadableArticle, val chapter: Int, val paragraph: Int)
 
+private val pixivSessionCookiePattern = Regex("([1-9][0-9]{0,15})_.+")
+
+internal fun pixivAccountIdFromCookie(cookie: String?): String? {
+    val sessionCookie = cookie?.splitToSequence(';')
+        ?.map(String::trim)
+        ?.filter { it.startsWith("PHPSESSID=") }
+        ?.singleOrNull() ?: return null
+    val match = pixivSessionCookiePattern.matchEntire(sessionCookie.substringAfter('=')) ?: return null
+    return PixivNovel.validId(match.groupValues[1])
+}
+
 internal class BrowserSession(
     private val context: Context,
     private val adBlocker: BrowserAdBlocker? = null,
@@ -257,6 +268,8 @@ internal class BrowserSession(
         val page = state
         val current = webView ?: return null
         if (page.loading || !PixivNovel.isOrigin(page.url)) return null
+        pixivAccountIdFromCookie(CookieManager.getInstance().getCookie("https://www.pixiv.net/"))
+            ?.let { return it }
         val json = evaluate(current, page, """
             (() => {
                 const content = document.querySelector('meta[name="global-data"]')?.content;
