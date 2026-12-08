@@ -31,6 +31,8 @@ internal fun StoryReferencePicker(
     onCreated: (String) -> Unit,
 ) {
     val tags by remember(dao) { dao.tags() }.collectAsStateWithLifecycle(null)
+    val suppressedTags by remember(dao) { dao.suppressedInterestTags() }.collectAsStateWithLifecycle(null)
+    val suppressed = remember(suppressedTags) { InterestProfile.suppressedTags(suppressedTags.orEmpty()) }
     val favorites by remember(dao) { dao.references() }.collectAsStateWithLifecycle(emptyList())
     val profiles by remember(dao) { dao.profiles() }.collectAsStateWithLifecycle(emptyList())
     val actions = rememberStoryActions()
@@ -48,7 +50,9 @@ internal fun StoryReferencePicker(
         if (favorite.workKey !in referenceKeys) return@mapNotNull null
         val entry = generated[favorite.workKey] ?: return@mapNotNull null
         JSONObject().put("name", favorite.storyName()).put("summary", entry.summary)
-            .put("tags", JSONArray(entry.tags)).put("style", entry.style).put("pacing", entry.pacing)
+            .put("tags", JSONArray(JSONArray(entry.tags).tagStrings()
+                .filterNot { InterestProfile.normalize(it) in suppressed }))
+            .put("style", entry.style).put("pacing", entry.pacing)
     }
     if (picker) {
         BackHandler { picker = false }
@@ -76,7 +80,7 @@ internal fun StoryReferencePicker(
             TextButton(onClick = onSettings) { Text("前往 AI 设置") }
         }
         StoryFeedback(actions)
-        Button(enabled = enabled && selected.isNotEmpty() && !actions.busy, onClick = {
+        Button(enabled = enabled && suppressedTags != null && selected.isNotEmpty() && !actions.busy, onClick = {
             val basis = JSONObject().put("tags", JSONArray(selected)).put("references", JSONArray(selectedReferences))
                 .put("requirements", notes.trim()).toString()
             actions.run { onCreated(generation.createDraft(basis)) }

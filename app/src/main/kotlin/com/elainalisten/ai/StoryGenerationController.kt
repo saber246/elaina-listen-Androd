@@ -2,6 +2,7 @@ package com.elainalisten.ai
 
 import android.util.Log
 import com.elainalisten.data.FavoriteWork
+import com.elainalisten.data.InterestProfile
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -80,6 +81,7 @@ internal class StoryGenerationController(
         progress: (Int) -> Unit,
         complete: suspend (AiPrompt) -> String = request,
     ) {
+        recovery.await()
         if (!enabled()) throw AiFailure("请先开启 AI 功能。")
         for ((index, item) in planned.withIndex()) {
             if (cancelled()) break
@@ -101,16 +103,20 @@ internal class StoryGenerationController(
     }
 
     private suspend fun selectChapterTags(story: Story, chapter: StoryChapter): String {
+        val suppressed = InterestProfile.suppressedTags(dao.interestTags())
         val names = dao.references().first().associate { it.workKey to it.storyName() }
         val sources = mutableMapOf<String, MutableList<String>>()
         for (entry in dao.profiles().first()) {
             val name = names[entry.workKey] ?: continue
             for (tag in JSONArray(entry.tags).tagStrings()) {
+                if (InterestProfile.normalize(tag) in suppressed) continue
                 val works = sources.getOrPut(tag) { mutableListOf() }
                 if (name !in works) works.add(name)
             }
         }
-        return JSONArray(json(chapterTagsPrompt(story, chapter, sources)).requiredTags(6)).toString()
+        val selected = json(chapterTagsPrompt(story, chapter, sources)).requiredTags(6)
+            .filterNot { InterestProfile.normalize(it) in suppressed }
+        return JSONArray(selected).toString()
     }
 
     suspend fun previewChapter(

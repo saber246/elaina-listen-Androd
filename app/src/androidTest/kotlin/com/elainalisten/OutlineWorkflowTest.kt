@@ -193,6 +193,8 @@ class OutlineWorkflowTest {
             controller.start(work.id)
             assertEquals(3, withTimeout(5000) { entered.receive() })
             replies.send("""{"body":"超限结果","summary":"摘要"}""")
+            assertEquals(4, withTimeout(5000) { entered.receive() })
+            replies.send("""{"body":"超限结果","summary":"摘要"}""")
             val failed = stage(StoryStage.Failed).orderedChapters
             assertEquals(listOf("人写", "正文", "", ""), failed.map { it.body })
             assertTrue(failed[2].error.contains("超过"))
@@ -212,11 +214,12 @@ class OutlineWorkflowTest {
             val chapter = StoryChapter(workId = work.id, position = 0, title = "章节", outline = "寻找图书")
             dao.create(Story(work, emptyList(), emptyList()))
             dao.saveChapters(listOf(chapter))
+            db.recommendations().putInterests(listOf(InterestTag("悬疑", 1.0, blocked = true)))
             for ((key, name) in listOf("a" to "甲作品", "b" to "乙作品")) {
                 val bookmark = Bookmark(key, name, null, "{}", 0, 0, 0, 0, 0, "", 1f, 1)
                 db.bookmarks().saveFavorite(FavoriteWork(key, bookmark))
                 dao.saveProfile(FavoriteKnowledgeEntry(key, "文风", "节奏", "hash",
-                    summary = "知识库摘要", tags = """["旅行"]"""))
+                    summary = "知识库摘要", tags = """["旅行","悬疑"]"""))
             }
             val calls = mutableListOf<JSONObject>()
             val controller = StoryGenerationController(dao, { true }, { prompt ->
@@ -225,7 +228,7 @@ class OutlineWorkflowTest {
                 if (calls.size == 1) {
                     """{"tags":["旅行","悬疑"]}"""
                 } else {
-                    assertEquals(listOf("旅行", "悬疑"), JSONArray(
+                    assertEquals(listOf("旅行"), JSONArray(
                         checkNotNull(dao.find(work.id)).chapters.single().tags).tagStrings())
                     response
                 }
@@ -238,8 +241,8 @@ class OutlineWorkflowTest {
             val knowledge = calls[0].getJSONArray("knowledgeTags").objects().single()
             assertEquals("旅行", knowledge.getString("tag"))
             assertEquals(setOf("甲作品", "乙作品"), knowledge.getJSONArray("works").tagStrings().toSet())
-            assertEquals(listOf("旅行", "悬疑"), calls[1].getJSONArray("chapterTags").tagStrings())
-            assertEquals(listOf("旅行", "悬疑"), JSONArray(done.single().chapters.single().tags).tagStrings())
+            assertEquals(listOf("旅行"), calls[1].getJSONArray("chapterTags").tagStrings())
+            assertEquals(listOf("旅行"), JSONArray(done.single().chapters.single().tags).tagStrings())
         }
         Unit
     }

@@ -20,6 +20,12 @@ internal abstract class StoryDao {
     @Query("SELECT * FROM user_interest_tags WHERE blocked = 0 AND deleted = 0 ORDER BY weight DESC, tag")
     abstract fun tags(): Flow<List<InterestTag>>
 
+    @Query("SELECT * FROM user_interest_tags")
+    abstract suspend fun interestTags(): List<InterestTag>
+
+    @Query("SELECT * FROM user_interest_tags WHERE blocked = 1 OR deleted = 1")
+    abstract fun suppressedInterestTags(): Flow<List<InterestTag>>
+
     @Query("SELECT * FROM favorite_works ORDER BY likedAt DESC, workKey")
     abstract fun references(): Flow<List<FavoriteWork>>
 
