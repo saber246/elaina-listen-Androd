@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -30,13 +31,17 @@ class NavigationTest {
         compose.onNodeWithTag("tab-browser").performClick().assertIsSelected()
         compose.onNodeWithText(text(R.string.browser_empty)).assertIsDisplayed()
         compose.onNodeWithTag("tab-my").performClick().assertIsSelected()
-        compose.onNodeWithText(text(R.string.my_shelf)).assertIsDisplayed()
-        compose.onNodeWithTag("tab-creative").performClick().assertIsSelected()
+        compose.onAllNodesWithText(text(R.string.my_shelf))[0].assertIsDisplayed()
+        compose.onNodeWithTag("tab-comic").performClick().assertIsSelected()
+        compose.onNodeWithText("导入").assertIsDisplayed()
+        compose.onNodeWithTag("tab-home").performClick()
+        compose.onNodeWithContentDescription(text(R.string.nav_creative)).performClick()
         compose.onNodeWithContentDescription(text(R.string.creative_add)).assertIsDisplayed()
 
         compose.onNodeWithTag("tab-bookmarks").assertDoesNotExist()
         compose.onNodeWithTag("tab-queue").assertDoesNotExist()
-        compose.onNodeWithTag("tab-home").performClick()
+        compose.onNodeWithContentDescription(text(R.string.navigate_back)).performClick()
+        compose.onNodeWithTag("tab-home").assertIsSelected()
         compose.onNodeWithTag("home-bookmarks").performClick()
         compose.onNodeWithText(text(R.string.bookmarks_empty)).assertIsDisplayed()
 
@@ -53,7 +58,7 @@ class NavigationTest {
 
     @Test
     fun creativeHomeOpensStorySetupDirectly() {
-        compose.onNodeWithTag("tab-creative").performClick()
+        compose.onNodeWithContentDescription(text(R.string.nav_creative)).performClick()
         compose.onNodeWithText("我的作品").assertDoesNotExist()
         compose.onAllNodesWithContentDescription(text(R.string.creative_add)).assertCountEquals(1)
         compose.onNodeWithContentDescription(text(R.string.creative_add)).performClick()

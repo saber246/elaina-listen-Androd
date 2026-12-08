@@ -104,6 +104,8 @@ internal fun HelpButton(message: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun SettingsPage(
     onOpenStorage: () -> Unit,
+    onOpenNovels: () -> Unit,
+    onOpenComics: () -> Unit,
     onOpenVoices: () -> Unit,
     onOpenAzure: () -> Unit,
     onOpenAi: () -> Unit,
@@ -127,6 +129,7 @@ internal fun SettingsPage(
     var themeOpen by remember { mutableStateOf(false) }
     var modeOpen by remember { mutableStateOf(false) }
     PageColumn {
+        Text(stringResource(R.string.settings_appearance_group), style = MaterialTheme.typography.titleMedium)
         Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = filledCardColors()) {
             PreferenceRow(R.drawable.ic_star, R.string.theme_color, stringResource(accent.label), { themeOpen = true })
             PreferenceDivider()
@@ -141,6 +144,7 @@ internal fun SettingsPage(
                 Switch(browserAdBlock, appearance::setBrowserAdBlock)
             }
         }
+        Text(stringResource(R.string.nav_home), style = MaterialTheme.typography.titleMedium)
         Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = filledCardColors()) {
             PreferenceRow(R.drawable.ic_player, R.string.auto_enabled) { Switch(automatic, reading::setAutomatic) }
             PreferenceDivider()
@@ -159,6 +163,13 @@ internal fun SettingsPage(
                 }
             }
         }
+        Text(stringResource(R.string.settings_modules), style = MaterialTheme.typography.titleMedium)
+        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = filledCardColors()) {
+            PreferenceRow(Destination.NovelManagement.icon, Destination.NovelManagement.title, onClick = onOpenNovels)
+            PreferenceDivider()
+            PreferenceRow(Destination.ComicManagement.icon, Destination.ComicManagement.title, onClick = onOpenComics)
+        }
+        Text(stringResource(R.string.settings_other_group), style = MaterialTheme.typography.titleMedium)
         Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = filledCardColors()) {
             PreferenceRow(R.drawable.ic_download, R.string.storage_title,
                 storage?.let { stringResource(R.string.storage_total, it.total / 1_000_000.0) }, onOpenStorage)

@@ -10,6 +10,10 @@ internal enum class Destination(
     @DrawableRes val icon: Int,
 ) {
     Home("home", R.string.nav_home, R.drawable.ic_home),
+    Comic("comic", R.string.nav_comic, R.drawable.ic_article),
+    ComicReader("comic-reader/{comicId}", R.string.nav_comic, R.drawable.ic_article),
+    ComicManagement("comic-management", R.string.comic_management, R.drawable.ic_settings),
+    NovelManagement("novel-management", R.string.novel_management, R.drawable.ic_bookmark),
     Browser("browser", R.string.nav_browser, R.drawable.ic_browser),
     My("my", R.string.nav_my, R.drawable.ic_bookmark),
     Storage("storage", R.string.storage_title, R.drawable.ic_download),
@@ -35,7 +39,7 @@ internal enum class Destination(
 
 internal val topLevelDestinations = listOf(
     Destination.Home,
+    Destination.Comic,
     Destination.Browser,
-    Destination.Creative,
     Destination.My,
 )

@@ -62,6 +62,10 @@ import com.elainalisten.article.ReadableArticle
 import com.elainalisten.article.ArticleExtractor
 import com.elainalisten.article.PixivNovel
 import com.elainalisten.article.PixivSeries
+import com.elainalisten.ElainaApplication
+import com.elainalisten.comic.ui.ComicHome
+import com.elainalisten.comic.ui.ComicReader
+import com.elainalisten.comic.ui.ComicManagement
 import com.elainalisten.browser.BrowserTabs
 import com.elainalisten.browser.BrowserSession
 import com.elainalisten.browser.WebAddress
@@ -100,6 +104,7 @@ internal fun ElainaApp(
     openPlayer: StateFlow<Boolean>,
     onPlayerOpened: () -> Unit,
 ) {
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as ElainaApplication
     val navController = rememberNavController()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -168,6 +173,11 @@ internal fun ElainaApp(
         it.route == backStackEntry?.destination?.route
     } ?: Destination.Home
     val isTopLevel = destination in topLevelDestinations
+    val isComic = destination in listOf(Destination.Comic, Destination.ComicReader, Destination.ComicManagement)
+
+    fun openComic(id: String) {
+        navController.navigate("comic-reader/${android.net.Uri.encode(id)}") { launchSingleTop = true }
+    }
 
     fun select(destination: Destination) {
         if (destination != Destination.Browser) homeWebReading = null
@@ -414,7 +424,7 @@ internal fun ElainaApp(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Column {
-                if (destination != Destination.Creative || !creativeEditing) TopAppBar(
+                if (destination != Destination.ComicReader && (destination != Destination.Creative || !creativeEditing)) TopAppBar(
                     modifier = if (destination == Destination.Browser) Modifier.testTag("browser-top-bar") else Modifier,
                     expandedHeight = if (destination == Destination.Browser) 48.dp else 64.dp,
                     windowInsets = safeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
@@ -436,6 +446,11 @@ internal fun ElainaApp(
                         }
                     },
                     actions = {
+                        if (destination == Destination.Home) {
+                            IconButton(onClick = { open(Destination.Creative) }) {
+                                Icon(painterResource(Destination.Creative.icon), stringResource(Destination.Creative.title))
+                            }
+                        }
                         if (destination == Destination.Creative) {
                             IconButton(onClick = { creativeCreateRequest = true }) {
                                 Icon(painterResource(R.drawable.ic_add), stringResource(R.string.creative_add))
@@ -466,13 +481,15 @@ internal fun ElainaApp(
         },
         bottomBar = {
             if (destination != Destination.Player && (destination != Destination.Creative || !creativeEditing)) Column {
-                val playback by reading.state.collectAsStateWithLifecycle()
-                val cover = playback.bookmarkId?.let { id -> bookmarksByWork[Bookmark.workKey(id, playback.article?.sourceUrl)] }
-                val queued = allQueue.firstOrNull { it.id == playback.queueEntryId }
-                MiniPlayer(playback, reading::togglePlayback,
-                    onOpen = { select(Destination.Player) }, onQueue = { open(Destination.Queue) },
-                    coverUrl = queued?.coverUrl ?: cover?.coverUrl,
-                    coverAttemptedAt = queued?.coverAttemptedAt ?: cover?.coverAttemptedAt)
+                if (!isComic) {
+                    val playback by reading.state.collectAsStateWithLifecycle()
+                    val cover = playback.bookmarkId?.let { id -> bookmarksByWork[Bookmark.workKey(id, playback.article?.sourceUrl)] }
+                    val queued = allQueue.firstOrNull { it.id == playback.queueEntryId }
+                    MiniPlayer(playback, reading::togglePlayback,
+                        onOpen = { select(Destination.Player) }, onQueue = { open(Destination.Queue) },
+                        coverUrl = queued?.coverUrl ?: cover?.coverUrl,
+                        coverAttemptedAt = queued?.coverAttemptedAt ?: cover?.coverAttemptedAt)
+                }
                 if (isTopLevel) NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surface,
                     tonalElevation = 0.dp,
@@ -546,6 +563,19 @@ internal fun ElainaApp(
                         }
                     },
                 )
+            }
+            composable(Destination.Comic.route) {
+                ComicHome(app, tabs.current, ::openComic, { select(Destination.Browser) }, { open(Destination.ComicManagement) })
+            }
+            composable(Destination.ComicReader.route) { entry ->
+                ComicReader(app, entry.arguments?.getString("comicId").orEmpty()) { navController.popBackStack() }
+            }
+            composable(Destination.ComicManagement.route) { ComicManagement(app, ::openComic) }
+            composable(Destination.NovelManagement.route) {
+                PageColumn {
+                    listOf(Destination.Bookmarks, Destination.Favorites, Destination.Downloads, Destination.Queue)
+                        .forEach { item -> PreferenceRow(item.icon, item.title, onClick = { open(item) }) }
+                }
             }
             composable(Destination.My.route) {
                 val downloads by reading.downloads.items.collectAsStateWithLifecycle()
@@ -836,6 +866,8 @@ internal fun ElainaApp(
             composable(Destination.Settings.route) {
                 SettingsPage(
                     onOpenStorage = { open(Destination.Storage) },
+                    onOpenNovels = { open(Destination.NovelManagement) },
+                    onOpenComics = { open(Destination.ComicManagement) },
                     onOpenVoices = { open(Destination.Voices) },
                     onOpenAzure = { open(Destination.Azure) },
                     onOpenAi = { open(Destination.AiSettings) },

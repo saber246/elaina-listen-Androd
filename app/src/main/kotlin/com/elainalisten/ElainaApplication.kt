@@ -31,6 +31,9 @@ open class ElainaApplication : Application() {
     internal val browser get() = tabs.current
     internal val downloads by lazy { AzureDownloads(this, speech) }
     internal val coverImages by lazy { CoverImages(this) }
+    internal val comics by lazy {
+        com.elainalisten.comic.data.ComicLibraryRepository(com.elainalisten.comic.data.ComicDatabase.open(this).comics())
+    }
     internal val database by lazy { BookmarkDatabase.open(this) }
     internal val aiSettings by lazy { AiSettings(this) }
     internal val aiClient by lazy { AiClient(aiSettings) }

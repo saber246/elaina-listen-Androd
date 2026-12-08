@@ -253,6 +253,8 @@ internal class BrowserSession(
         return (0 until urls.length()).firstNotNullOfOrNull { urls.optString(it).takeIf(WebAddress::isAllowed) }
     }
 
+    suspend fun readPixivComic(path: String): JSONObject? = pixivReader(state)?.response(path, reportStatus = true)
+
     private fun pixivReader(page: BrowserState): PixivPageReader? {
         val current = webView ?: return null
         if (page.loading || page.error != null || !PixivNovel.isOrigin(page.url)) return null

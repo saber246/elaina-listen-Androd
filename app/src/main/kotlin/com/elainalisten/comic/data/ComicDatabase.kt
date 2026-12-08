@@ -104,6 +104,9 @@ internal interface ComicDao {
     @Query("SELECT * FROM comic_progress ORDER BY readAt DESC, workId")
     fun recent(): Flow<List<ComicProgress>>
 
+    @Query("DELETE FROM comic_works WHERE id = :id")
+    suspend fun removeWork(id: String)
+
     @Query("SELECT * FROM comic_works WHERE id = :id")
     suspend fun work(id: String): ComicWork?
 

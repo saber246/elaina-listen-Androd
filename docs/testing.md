@@ -289,3 +289,8 @@ GT7 真机尚未接入。待使用应用内 Pixiv 登录会话，在相同筛选
 
 - Android 17 x86_64 模拟器运行 ComicDatabaseTest、FavoriteKnowledgeMigrationTest 和 RecommendationMigrationTest，共 15 项通过。覆盖五表写入、重开与重导入保留状态、重复主键回滚、取消写入回滚和听书库迁移回归。
 - 本阶段无 UI，未在 realme GT Neo2T 或 realme GT7 安装验证。
+
+## 漫画阶段 2 · 基础来源与阅读界面
+
+- Android 17 x86_64 模拟器运行 NavigationTest 和 ComicReaderTest，共 6 项通过。涵盖底栏、创作入口、合成图片的左右两种翻页方向、保存并恢复页码。
+- Pixiv 登录、本地目录选择与重新授权、连续滚动页内恢复、后台和锁屏朗读留待实机验证。
