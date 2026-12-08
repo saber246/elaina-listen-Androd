@@ -1,10 +1,43 @@
 package com.elainalisten.ui
 
+import android.content.Context
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Build
 import android.widget.Toast
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.SelectionState
+import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import com.elainalisten.ai.translationSelection
+import com.elainalisten.ui.theme.themedOutlinedButtonColors
+import kotlinx.coroutines.awaitCancellation
+import kotlin.math.roundToInt
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -44,6 +77,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -53,6 +87,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
@@ -196,7 +231,58 @@ private fun ArticleContent(
     val source = if (onOpenSource != null && article.sourceUrl != null) LibraryAction(
         R.string.read_source_site, R.string.read_source_site, R.drawable.ic_browser, { onOpenSource(article.sourceUrl) },
     ) else null
-    val available = listOfNotNull(actions.queue, source, actions.save)
+    val bodySelection = remember(article, showTranslated, chapterOffset) { SelectionState() }
+    val selectedTexts = bodySelection.selectedTexts
+    val hasSelection = selectedTexts.any { it.isNotEmpty() }
+    var longPressed by remember(bodySelection) { mutableStateOf<Pair<Int, Int>?>(null) }
+    BackHandler(enabled = hasSelection) { bodySelection.clear() }
+
+    fun readParagraph(chapter: Int, paragraph: Int) {
+        if (showTranslated && translationState?.isCompleted(chapter, paragraph) == true) {
+            checkNotNull(reading).playTranslation(checkNotNull(plan), checkNotNull(translated),
+                chapter, paragraph, alignPlayback = false, downloadSource)
+        } else onRead?.invoke(chapter, paragraph)
+    }
+
+    val translationTarget = remember(selectedTexts, article, workId, onlyParagraph, showTranslated) {
+        val id = workId
+        val snippet = selectedTexts.singleOrNull()
+        val location = snippet?.paragraphLocation()
+        if (id == null || showTranslated || snippet == null || location == null || snippet.isEmpty()) null
+        else {
+            val (chapter, index) = location
+            val paragraph = article.chapters[chapter].paragraphs[index]
+            val start = snippet.getStringAnnotations(ParagraphOffset, 0, 1).firstOrNull()?.item?.toIntOrNull()
+            val end = start?.plus(snippet.length)
+            if (start == null || end == null || translationSelection(paragraph, start, end, onlyParagraph) == null) null
+            else TranslationTarget(id, chapter, index, paragraph, onlyParagraph, TextRange(start, end))
+        }
+    }
+
+    val copyScope = rememberCoroutineScope()
+    val hasBody = remember(article, visible, chapterOffset) {
+        article.chapters.withIndex().any { (chapter, original) ->
+            val displayed = visible.chapters.getOrNull(chapter - chapterOffset)
+            original.paragraphs.withIndex().any { (index, paragraph) ->
+                (displayed?.paragraphs?.getOrNull(index) ?: paragraph).isNotBlank()
+            }
+        }
+    }
+    val copyAll = LibraryAction(R.string.article_copy_all, R.string.article_copy_all, R.drawable.ic_copy, {
+        bodySelection.clear()
+        copyScope.launch {
+            val text = withContext(Dispatchers.Default) {
+                article.chapters.asSequence().withIndex().flatMap { (chapter, original) ->
+                    val displayed = visible.chapters.getOrNull(chapter - chapterOffset)
+                    original.paragraphs.asSequence().mapIndexed { index, paragraph ->
+                        displayed?.paragraphs?.getOrNull(index) ?: paragraph
+                    }
+                }.joinToString("\n\n")
+            }
+            if (text.isNotBlank()) copyArticleText(app, text)
+        }
+    }, busy = !hasBody)
+    val available = listOfNotNull(actions.queue, source, actions.save, copyAll)
     var actionsShown by remember(article, floatingActions) { mutableStateOf(false) }
     var fromParagraph by remember(article) { mutableStateOf(false) }
     val tap by rememberUpdatedState<(Int?, Int?) -> Unit>({ chapter, paragraph ->
@@ -262,17 +348,17 @@ private fun ArticleContent(
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+        val body: @Composable () -> Unit = {
             LazyColumn(
-                modifier = Modifier.fillMaxSize().testTag("article-body").pointerInput(floatingActions) {
-                    if (floatingActions) observePlainTap { tap(null, null) }
+                modifier = Modifier.fillMaxSize().testTag("article-body").pointerInput(floatingActions, bodySelection) {
+                    observePlainTap(bodySelection) { if (floatingActions) tap(null, null) }
                 },
                 state = list,
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp,
                     bottom = if (returnToPlayback) 64.dp else 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item(key = "article-header") {
+                item(key = "article-header") { DisableSelection {
                     Column(
                         Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -314,18 +400,32 @@ private fun ArticleContent(
                             if (saved.isNotEmpty()) SavedTranslationsEntry(saved) { savedTranslation = it }
                         }
                     }
-                }
+                } }
                 visible.chapters.forEachIndexed { chapterIndex, chapter ->
                     val originalChapter = chapterIndex + chapterOffset
                     if (hasHeading(chapter.title)) {
                         item(key = "chapter-$originalChapter") {
-                            Text(chapter.title, style = MaterialTheme.typography.titleLarge)
+                            DisableSelection { Text(chapter.title, style = MaterialTheme.typography.titleLarge) }
                         }
                     }
                     itemsIndexed(chapter.paragraphs, key = { index, _ -> "paragraph-$originalChapter-$index" }) { index, paragraph ->
                         var menuOpen by remember { mutableStateOf(false) }
-                        val interactions = Modifier.pointerInput(originalChapter, index) {
-                            detectTapGestures(onTap = { tap(originalChapter, index) }, onLongPress = { menuOpen = true })
+                        val interactions = Modifier.pointerInput(originalChapter, index, bodySelection) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                val wasSelecting = bodySelection.selectedTexts.any { it.isNotEmpty() }
+                                val press = awaitLongPressOrCancellation(down.id)
+                                if (press != null) {
+                                    longPressed = originalChapter to index
+                                } else if (!wasSelecting) {
+                                    val up = currentEvent.changes.singleOrNull()
+                                    if (up != null && !up.pressed && up.previousPressed && !up.isConsumed &&
+                                        up.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) {
+                                        up.consume()
+                                        tap(originalChapter, index)
+                                    }
+                                }
+                            }
                         }.semantics {
                             onLongClick(label = menuLabel) {
                                 menuOpen = true
@@ -339,6 +439,7 @@ private fun ArticleContent(
                                 paragraph, highlight, currentCharacter, followPlayback,
                                 interactions.testTag("article-paragraph-$chapterIndex-$index"),
                                 showTranslated && translationState?.isCompleted(originalChapter, index) == false,
+                                originalChapter, index, annotateOffsets = !showTranslated,
                             )
                             if (menuOpen) {
                                 DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
@@ -347,9 +448,7 @@ private fun ArticleContent(
                                             text = { Text(stringResource(R.string.article_read_paragraph)) },
                                             onClick = {
                                                 menuOpen = false
-                                                if (showTranslated && translationState?.isCompleted(originalChapter, index) == true) checkNotNull(reading).playTranslation(checkNotNull(plan), checkNotNull(translated),
-                                                    originalChapter, index, alignPlayback = false, downloadSource)
-                                                else onRead?.invoke(originalChapter, index)
+                                                readParagraph(originalChapter, index)
                                             },
                                         )
                                     }
@@ -365,22 +464,33 @@ private fun ArticleContent(
                                         text = { Text(stringResource(R.string.article_copy_paragraph)) },
                                         onClick = {
                                             menuOpen = false
-                                            val copied = try {
-                                                val clipboard = app.getSystemService(ClipboardManager::class.java)
-                                                clipboard?.setPrimaryClip(ClipData.newPlainText(null, paragraph.trim()))
-                                                clipboard != null
-                                            } catch (_: Exception) {
-                                                false
-                                            }
-                                            if (copied && Build.VERSION.SDK_INT < 33) {
-                                                Toast.makeText(app, R.string.article_copied, Toast.LENGTH_SHORT).show()
-                                            }
+                                            copyArticleText(app, paragraph.trim())
                                         },
                                     )
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            ArticleSelectionArea(bodySelection, content = body) {
+                TextButton(onClick = {
+                    val text = bodySelection.selectedTexts.joinToString("\n") { it.text }
+                    bodySelection.clear()
+                    if (text.isNotEmpty()) copyArticleText(app, text)
+                }) { Text(stringResource(R.string.article_copy_selection)) }
+                TextButton(enabled = translationTarget != null, onClick = {
+                    bodySelection.clear()
+                    selection = translationTarget
+                }) { Text(stringResource(R.string.article_translate_selection)) }
+                val anchor = selectedTexts.firstOrNull { it.isNotEmpty() }?.paragraphLocation() ?: longPressed
+                if (anchor != null && (onRead != null || showTranslated)) {
+                    TextButton(onClick = {
+                        bodySelection.clear()
+                        readParagraph(anchor.first, anchor.second)
+                    }) { Text(stringResource(R.string.article_read_selection)) }
                 }
             }
             if (floatingActions && actionsShown && (available.isNotEmpty() || fromParagraph && plan != null && !translationState?.complete.orFalse())) {
@@ -415,12 +525,124 @@ private fun ArticleContent(
     }
 }
 
-private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.observePlainTap(onTap: () -> Unit) {
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.observePlainTap(
+    selection: SelectionState,
+    onTap: () -> Unit,
+) {
     awaitEachGesture {
-        val downAt = awaitFirstDown(pass = PointerEventPass.Final).uptimeMillis
+        val downAt = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).uptimeMillis
+        val wasSelecting = selection.selectedTexts.any { it.isNotEmpty() }
         val up = waitForUpOrCancellation(pass = PointerEventPass.Final)
-        if (up != null && up.uptimeMillis - downAt < viewConfiguration.longPressTimeoutMillis) onTap()
+        if (up != null && up.uptimeMillis - downAt < viewConfiguration.longPressTimeoutMillis) {
+            if (wasSelecting) selection.clear() else onTap()
+        }
     }
+}
+
+private fun copyArticleText(context: Context, text: String) {
+    val clipboard = try {
+        context.getSystemService(ClipboardManager::class.java)?.also {
+            it.setPrimaryClip(ClipData.newPlainText(null, text))
+        }
+    } catch (_: Exception) {
+        null
+    }
+    if (clipboard != null && Build.VERSION.SDK_INT < 33) {
+        Toast.makeText(context, R.string.article_copied, Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+private fun ArticleSelectionArea(
+    selection: SelectionState,
+    content: @Composable () -> Unit,
+    toolbarContent: @Composable () -> Unit,
+) {
+    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val toolbar = remember(selection) { ArticleTextToolbar() }
+    CompositionLocalProvider(
+        LocalTextToolbar provides toolbar,
+        LocalTextContextMenuToolbarProvider provides toolbar,
+        LocalTextSelectionColors provides TextSelectionColors(Color(0xFF8E7100), Color(0x99FFF176)),
+    ) {
+        SelectionContainer(selection, Modifier.onGloballyPositioned { coordinates = it }, content)
+    }
+
+    val layout = coordinates?.takeIf { it.isAttached } ?: return
+    val provider = toolbar.dataProvider
+    val bounds = if (provider != null) {
+        val local = provider.contentBounds(layout)
+        Rect(layout.localToWindow(local.topLeft), layout.localToWindow(local.bottomRight))
+    } else {
+        toolbar.rootBounds?.let { root ->
+            val origin = layout.localToWindow(Offset.Zero) -
+                layout.localToRoot(Offset.Zero)
+            root.translate(origin)
+        }
+    }
+    if (bounds == null || selection.selectedTexts.none { it.isNotEmpty() }) return
+    Popup(popupPositionProvider = remember(bounds) { ArticleToolbarPosition(bounds) }) {
+        Surface(shape = MaterialTheme.shapes.medium, tonalElevation = 6.dp, shadowElevation = 4.dp) {
+            Row { toolbarContent() }
+        }
+    }
+}
+
+private class ArticleTextToolbar : TextToolbar, TextContextMenuProvider {
+    var rootBounds by mutableStateOf<Rect?>(null)
+        private set
+    var dataProvider by mutableStateOf<TextContextMenuDataProvider?>(null)
+        private set
+
+    override val status get() = if (rootBounds == null) TextToolbarStatus.Hidden else TextToolbarStatus.Shown
+
+    override fun showMenu(
+        rect: Rect,
+        onCopyRequested: (() -> Unit)?,
+        onPasteRequested: (() -> Unit)?,
+        onCutRequested: (() -> Unit)?,
+        onSelectAllRequested: (() -> Unit)?,
+    ) {
+        rootBounds = rect
+    }
+
+    override fun hide() {
+        rootBounds = null
+    }
+
+    override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
+        this.dataProvider = dataProvider
+        try {
+            awaitCancellation()
+        } finally {
+            if (this.dataProvider === dataProvider) this.dataProvider = null
+        }
+    }
+}
+
+private class ArticleToolbarPosition(private val selectionBounds: Rect) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val x = (selectionBounds.center.x - popupContentSize.width / 2f).roundToInt()
+        val above = selectionBounds.top.roundToInt() - popupContentSize.height
+        val y = if (above >= 0) above else selectionBounds.bottom.roundToInt()
+        return IntOffset(
+            x.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+            y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)),
+        )
+    }
+}
+
+private const val ParagraphLocation = "article-paragraph-location"
+private const val ParagraphOffset = "article-paragraph-offset"
+
+private fun AnnotatedString.paragraphLocation(): Pair<Int, Int>? {
+    val location = getStringAnnotations(ParagraphLocation, 0, length).singleOrNull()?.item ?: return null
+    return location.substringBefore(':').toInt() to location.substringAfter(':').toInt()
 }
 
 @Composable
@@ -429,14 +651,23 @@ private fun ArticleActions(
 ) {
     Card(modifier.fillMaxWidth().testTag("article-actions"), colors = filledCardColors()) {
         FlowRow(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            actions.forEach { action -> LibraryActionButton(action, primary = action == primary) }
+            actions.forEach { action ->
+                if (action.label == R.string.article_copy_all && !action.enabled) {
+                    OutlinedButton(onClick = action.onClick, enabled = false, colors = themedOutlinedButtonColors()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(painterResource(action.icon), null, Modifier.size(16.dp))
+                            Text(stringResource(action.label))
+                        }
+                    }
+                } else LibraryActionButton(action, primary = action == primary)
+            }
             extra()
         }
     }
 }
 
 @Composable
-private fun ReadingParagraph(text: String, highlight: IntRange?, currentCharacter: Int?, followPlayback: Boolean, modifier: Modifier, untranslated: Boolean = false) {
+private fun ReadingParagraph(text: String, highlight: IntRange?, currentCharacter: Int?, followPlayback: Boolean, modifier: Modifier, untranslated: Boolean, chapter: Int, paragraph: Int, annotateOffsets: Boolean) {
     val requester = remember { BringIntoViewRequester() }
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
     val bounds = layout?.let { measured ->
@@ -451,9 +682,19 @@ private fun ReadingParagraph(text: String, highlight: IntRange?, currentCharacte
     }
     val highlightBackground = MaterialTheme.colorScheme.tertiaryContainer
     val highlightText = MaterialTheme.colorScheme.onTertiaryContainer
-    val body = remember(text, highlight, currentCharacter, highlightBackground, highlightText) {
+    val selectableText = remember(text, chapter, paragraph, annotateOffsets) {
         buildAnnotatedString {
             append(text)
+            addStringAnnotation(ParagraphLocation, "$chapter:$paragraph", 0, text.length)
+            if (annotateOffsets) {
+                // A selected slice rebases its ranges. Keep the source offset for repeated words.
+                text.indices.forEach { addStringAnnotation(ParagraphOffset, it.toString(), it, it + 1) }
+            }
+        }
+    }
+    val body = remember(selectableText, highlight, currentCharacter, highlightBackground, highlightText) {
+        buildAnnotatedString {
+            append(selectableText)
             if (highlight != null && !highlight.isEmpty() && highlight.first >= 0 && highlight.last < text.length) {
                 val start = highlight.first
                 val end = highlight.last + 1

@@ -1,7 +1,11 @@
 package com.elainalisten
 
 import android.content.ClipboardManager
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -53,9 +57,10 @@ class ReadingFlowTest {
         }
         extract.performClick()
         awaitText(paragraph)
-        compose.onNodeWithText(paragraph).performTouchInput { longClick() }
+        compose.onNodeWithTag("article-paragraph-0-1").performTouchInput { longClick() }
+        compose.onNodeWithText(text(R.string.article_copy_selection)).assertIsDisplayed()
         assertTrue(activity.reading.state.value.article?.title != "河边故事")
-        compose.onNodeWithText(text(R.string.article_read_paragraph)).assertIsDisplayed().performClick()
+        compose.onNodeWithText(text(R.string.article_read_selection)).assertIsDisplayed().performClick()
         val reader = activity.reading
         awaitState { it.article?.title == "河边故事" && it.paragraphIndex == 1 }
         awaitState { it.playing && it.readyDurationMs > 1_000 }
@@ -99,13 +104,46 @@ class ReadingFlowTest {
     }
 
     @Test
-    fun longPressCopiesTheSelectedParagraph() {
-        val paragraph = "清晨的森林渐渐醒来，枝头落下一滴露水。她沿着河边往前走，听见远处的鸟鸣。"
-        val url = "https://example.test/copy-paragraph"
+    fun longPressCopiesOnlyTheSelectedText() {
+        val paragraph = "Morning sunshine wakes the forest. A drop of dew falls from a nearby branch."
+        openArticle(paragraph, "She stopped at the bridge and watched the river flow under the old stones.")
+
+        val body = compose.onNodeWithText(paragraph)
+        body.performTouchInput { longClick(Offset(8f, 18f)) }
+        compose.onNodeWithText(text(R.string.article_translate_selection)).assertIsEnabled().performClick()
+        val field = compose.onNodeWithTag("translation-selection").fetchSemanticsNode()
+        assertEquals(TextRange(0, "Morning".length), field.config[SemanticsProperties.TextSelectionRange])
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+
+        body.performTouchInput { longClick(Offset(8f, 18f)) }
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.onNodeWithText(text(R.string.article_copy_selection)).assertDoesNotExist()
+        body.assertIsDisplayed()
+
+        body.performTouchInput { longClick(Offset(8f, 18f)) }
+        compose.onNodeWithText(text(R.string.article_copy_selection)).assertIsDisplayed().performClick()
+        awaitClipboard("Morning")
+        compose.onNodeWithText(text(R.string.article_copy_selection)).assertDoesNotExist()
+    }
+
+    @Test
+    fun copyAllCopiesEveryChapterInOrder() {
+        val first = "The bright morning sunshine woke the forest, and the birds sang above the winding river."
+        val second = "She stopped at the bridge and watched the river flow slowly under the old stones."
+        openArticle(first, second)
+
+        compose.onNodeWithText(first).performTouchInput { click() }
+        compose.onNodeWithText(text(R.string.article_copy_all)).assertIsEnabled().performClick()
+        awaitClipboard("$first\n\n$second")
+    }
+
+    private fun openArticle(first: String, second: String) {
+        val url = "https://example.test/reader-clipboard"
         val html = """
             <html><head><title>河边故事</title></head><body><article>
-            <h1>河边故事</h1><p>$paragraph</p>
-            <p>她走过木桥，忽然想起很久以前听过的故事，于是把脚步放慢，静静看了一会儿河水。</p>
+            <h1>河边故事</h1><h2>第一章</h2><p>$first</p>
+            <h2>第二章</h2><p>$second</p>
             </article></body></html>
         """.trimIndent()
         compose.onNodeWithTag("tab-browser").performClick()
@@ -118,14 +156,17 @@ class ReadingFlowTest {
             runCatching { extract.assertIsEnabled() }.isSuccess
         }
         extract.performClick()
-        awaitText(paragraph)
-        compose.onNodeWithText(paragraph).performTouchInput { longClick() }
-        compose.onNodeWithText(text(R.string.article_copy_paragraph)).performClick()
+        awaitText(first)
+    }
 
-        compose.runOnIdle {
-            val clipboard = activity.getSystemService(ClipboardManager::class.java)
-            assertEquals(paragraph, clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
+    private fun awaitClipboard(expected: String) {
+        val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
+        var copied: String? = null
+        compose.waitUntil(timeoutMillis = 5_000) {
+            copied = compose.runOnIdle { clipboard?.primaryClip?.getItemAt(0)?.text?.toString() }
+            copied == expected
         }
+        assertEquals(expected, copied)
     }
 
     @Test

@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,6 +34,7 @@ internal data class TranslationTarget(
     val paragraph: Int,
     val text: String,
     val onlyParagraph: Boolean,
+    val initialSelection: TextRange = TextRange.Zero,
 )
 
 @Composable
@@ -49,7 +51,7 @@ internal fun TranslationDialog(
     val use = AiUse.Translation
     val endpoint = remember { app.aiSettings.endpoint(use) }
     val restricted = remember(article) { translationRestricted(article) }
-    var field by remember { mutableStateOf(TextFieldValue(target.text)) }
+    var field by remember { mutableStateOf(TextFieldValue(target.text, target.initialSelection)) }
     var reviewed by remember { mutableStateOf<String?>(null) }
     var conditionsConfirmed by remember { mutableStateOf(false) }
     var translated by remember { mutableStateOf<SavedTranslation?>(null) }
