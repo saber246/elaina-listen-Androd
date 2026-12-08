@@ -83,12 +83,20 @@ internal class PixivPageReader(private val evaluate: suspend (String) -> JSONObj
         return PixivNovel.catalog(body, includeUnavailable).takeIf(List<PixivEntry>::isNotEmpty)
     }
 
-    suspend fun response(path: String, reportStatus: Boolean = false): JSONObject? {
+    suspend fun response(path: String, reportStatus: Boolean = false): JSONObject? =
+        request(path, reportStatus, null)?.optJSONObject("value")?.takeIf { it.opt("error") == false }
+
+    suspend fun html(path: String, origin: String): String? =
+        request(path, true, origin)?.optString("value")?.takeIf(String::isNotBlank)
+
+    private suspend fun request(path: String, reportStatus: Boolean, htmlOrigin: String?): JSONObject? {
+        require(path.startsWith("/") && !path.startsWith("//"))
+        val origins = htmlOrigin?.let { "[${JSONObject.quote(it)}]" } ?: "['https://www.pixiv.net', 'https://pixiv.net']"
         val key = JSONObject.quote("elainaPixiv-${UUID.randomUUID()}")
         val target = JSONObject.quote(path)
         val started = evaluate("""
             (() => {
-                if (!['https://www.pixiv.net', 'https://pixiv.net'].includes(location.origin)) return null;
+                if (!$origins.includes(location.origin)) return null;
                 const key = $key;
                 const controller = new AbortController();
                 const deadline = setTimeout(() => controller.abort(), 9000);
@@ -113,7 +121,8 @@ internal class PixivPageReader(private val evaluate: suspend (String) -> JSONObj
                             if (size > 3500000) throw new Error();
                             text += decoder.decode(chunk.value, {stream: true});
                         }
-                        window[key] = {value: JSON.parse(text + decoder.decode())};
+                        const payload = text + decoder.decode();
+                        window[key] = {value: ${if (htmlOrigin == null) "JSON.parse(payload)" else "payload"}};
                     } catch (error) {
                         window[key] = {failed: true, timedOut: error.name === 'AbortError'};
                     } finally {
@@ -142,6 +151,6 @@ internal class PixivPageReader(private val evaluate: suspend (String) -> JSONObj
             if (reply == null || reply.optBoolean("timedOut")) throw SocketTimeoutException()
             if (reply.has("status")) throw RecommendationHttpError(reply.optInt("status"))
         }
-        return reply?.optJSONObject("value")?.takeIf { it.opt("error") == false }
+        return reply
     }
 }

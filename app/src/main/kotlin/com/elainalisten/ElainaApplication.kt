@@ -35,6 +35,7 @@ open class ElainaApplication : Application() {
     internal val comics by lazy {
         com.elainalisten.comic.data.ComicLibraryRepository(com.elainalisten.comic.data.ComicDatabase.open(this).comics())
     }
+    internal val comicSettings by lazy { getSharedPreferences("comic-settings", MODE_PRIVATE) }
     internal val comicImages by lazy { com.elainalisten.comic.data.ComicImages(this) }
     internal val comicDownloads by lazy { com.elainalisten.comic.data.ComicDownloads(this, comics.dao, comicImages) }
     internal val comicSync by lazy {

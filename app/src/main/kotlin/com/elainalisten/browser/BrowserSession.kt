@@ -269,6 +269,20 @@ internal class BrowserSession(
 
     suspend fun readPixivComic(path: String): JSONObject? = pixivReader(state)?.response(path, reportStatus = true)
 
+    suspend fun readComicHtml(url: String): String? {
+        val page = state
+        val current = webView ?: return null
+        if (page.loading || page.error != null) return null
+        val target = com.elainalisten.comic.source.comicHttps(url) ?: return null
+        val active = com.elainalisten.comic.source.comicHttps(page.url) ?: return null
+        if (!target.host.equals(active.host, ignoreCase = true) || target.port != active.port) return null
+        val origin = "https://${active.host.lowercase()}"
+        val path = target.rawPath + (target.rawQuery?.let { "?$it" } ?: "")
+        return PixivPageReader { script ->
+            evaluate(current, page, script)?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+        }.html(path, origin)
+    }
+
     private fun pixivReader(page: BrowserState): PixivPageReader? {
         val current = webView ?: return null
         if (page.loading || page.error != null || !PixivNovel.isOrigin(page.url)) return null

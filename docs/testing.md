@@ -299,3 +299,8 @@ GT7 真机尚未接入。待使用应用内 Pixiv 登录会话，在相同筛选
 
 - Android 17 x86_64 模拟器运行 ComicDownloadsTest、ComicReaderTest 和 ReadingStorageTest，3 项通过。覆盖重叠范围估算去重、缺失文件补齐标记、本地图页断点及原存储页清理回归。
 - Pixiv 登录、收藏多页同步、限流、断网续传及整部离线回读需要有效来源会话和实机验证。
+
+## 漫画阶段 4 · 禁漫
+
+- ARM64 调试构建和 JVM 单元测试通过。JmPageRestorationTest 覆盖三段切块数规则、余数行归位与无效高度。
+- 实际站点的章节结构、图页在线与离线一致性、收藏分页、大图与 Android 8.0 真机表现仍需实测。

@@ -24,6 +24,7 @@ internal fun ComicManagement(app: ElainaApplication, onOpen: (String) -> Unit, o
     val works by app.comics.works.collectAsStateWithLifecycle(emptyList())
     val downloads by app.comics.downloads.collectAsStateWithLifecycle(emptyList())
     var mode by remember { mutableStateOf(app.defaultComicMode()) }
+    var jm by remember { mutableStateOf(app.comicSettings.getBoolean("jm-enabled", false)) }
     var modeDialog by rememberSaveable { mutableStateOf(false) }
     var list by rememberSaveable { mutableIntStateOf(0) }
     val wifi by app.comicDownloads.wifiOnly.collectAsStateWithLifecycle()
@@ -70,6 +71,13 @@ internal fun ComicManagement(app: ElainaApplication, onOpen: (String) -> Unit, o
                     syncJob?.start()
                 }
             }) { Text(if (syncJob == null) "同步 Pixiv 收藏" else "取消同步") }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("禁漫 · 成人来源")
+                Switch(jm, onCheckedChange = {
+                    jm = it
+                    app.comicSettings.edit().putBoolean("jm-enabled", it).apply()
+                })
+            }
             TextButton(onClick = onBrowser) { Text("去浏览器") }
             TextButton(onClick = { cacheDialog = true }) { Text("清理漫画缓存") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

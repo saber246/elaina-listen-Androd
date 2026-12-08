@@ -4,6 +4,9 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import com.elainalisten.comic.source.ComicSourceException
 import com.elainalisten.comic.source.PixivComicSource
+import com.elainalisten.comic.source.JmComicSource
+import com.elainalisten.comic.source.comicHttps
+import com.elainalisten.comic.image.JmPageRestoration
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -23,6 +26,7 @@ internal class ComicImages(private val context: Context) {
     private val downloads = context.filesDir.resolve("comic-downloads")
     private val fixedCovers = downloads.resolve("comic-covers")
     private val files = Mutex()
+    private val settings = context.getSharedPreferences("comic-settings", 0)
     private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build()
 
     private fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
@@ -48,14 +52,28 @@ internal class ComicImages(private val context: Context) {
     suspend fun image(page: ComicPage): Any = if (page.workId.startsWith("local:")) page.reference
     else withContext(Dispatchers.IO) {
         files.withLock {
-            downloads.resolve(relativePath(page)).takeIf { it.valid() } ?: cached(page.reference, pages)
+            val file = downloads.resolve(relativePath(page)).takeIf { it.valid() } ?: cached(page.reference, pages)
+            val strips = JmComicSource.strips(page.reference)
+            if (strips == null || strips == 0) file else JmPageRestoration.decode(file, strips)
         }
     }
 
     suspend fun pin(page: ComicPage): String = withContext(Dispatchers.IO) {
         files.withLock {
             val path = relativePath(page)
-            pin(page.reference, pages, downloads.resolve(path))
+            val file = downloads.resolve(path)
+            pin(page.reference, pages, file)
+            val strips = JmComicSource.strips(page.reference)
+            if (strips != null && strips > 0) {
+                try {
+                    JmPageRestoration.decode(file, strips, maxWidth = 480).recycle()
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    delete(file)
+                    throw ComicSourceException("禁漫图页切块还原失败，请重试")
+                }
+            }
             path
         }
     }
@@ -117,9 +135,13 @@ internal class ComicImages(private val context: Context) {
     }
 
     private suspend fun transfer(reference: String, target: File) {
-        val request = Request.Builder().url(reference)
-        if (PixivComicSource.isPixivImage(reference)) request.header("Referer", "https://www.pixiv.net/")
-        else throw ComicSourceException("此图页地址不可用")
+        val uri = comicHttps(reference) ?: throw ComicSourceException("此图页地址不可用")
+        val request = Request.Builder().url(reference.substringBefore('#'))
+        when {
+            PixivComicSource.isPixivImage(reference) -> request.header("Referer", "https://www.pixiv.net/")
+            JmComicSource.isImage(uri) && settings.getBoolean("jm-enabled", false) -> Unit
+            else -> throw ComicSourceException("此图页地址不可用")
+        }
         val temporary = File(target.parentFile, target.name + ".part")
         try {
             client.newCall(request.build()).execute().use { response ->

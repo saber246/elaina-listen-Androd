@@ -25,6 +25,8 @@ import com.elainalisten.browser.BrowserSession
 import com.elainalisten.browser.RecommendationHttpError
 import com.elainalisten.comic.data.ComicWork
 import com.elainalisten.comic.source.LocalComicSource
+import com.elainalisten.comic.source.JmComicSource
+import com.elainalisten.comic.source.ComicSourceException
 import com.elainalisten.comic.source.PixivComicSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -129,7 +131,15 @@ internal fun ComicHome(
             }) { Text("选择本地图片目录") }
             TextButton(onClick = {
                 importMenu = false
-                startImport { PixivComicSource(browser).read(browser.state.url).save(app.comics) }
+                startImport {
+                    val url = browser.state.url
+                    val jm = JmComicSource(browser)
+                    val source = if (jm.identify(url) != null) {
+                        if (!app.comicSettings.getBoolean("jm-enabled", false)) throw ComicSourceException("请先在漫画管理开启禁漫")
+                        jm
+                    } else PixivComicSource(browser)
+                    source.read(url).save(app.comics)
+                }
             }) { Text("导入当前浏览器作品") }
         } },
         confirmButton = { TextButton(onClick = { importMenu = false }) { Text("关闭") } },
