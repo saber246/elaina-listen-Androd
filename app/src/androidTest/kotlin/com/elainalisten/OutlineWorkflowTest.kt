@@ -279,6 +279,26 @@ class OutlineWorkflowTest {
     }
 
     @Test
+    fun cancelledBatchDoesNotRecordProfileFailure() = runBlocking {
+        withDatabase { db ->
+            val dao = db.stories()
+            val bookmark = Bookmark("saved", "收藏", null, "{}", 0, 0, 0, 0, 0, "", 1f, 1)
+            val favorite = FavoriteWork("cancelled-work", bookmark.copy(title = "作品"))
+            dao.saveProfile(FavoriteKnowledgeEntry(favorite.workKey, "旧文风", "旧节奏", "old-hash", summary = "已有摘要"))
+            val controller = StoryGenerationController(dao, { true }, { throw CancellationException("stop") }, this)
+            val failure = runCatching {
+                controller.generateMissingProfiles(listOf(favorite to Result.success(StyleSample("hash", "样本"))),
+                    { false }, {})
+            }.exceptionOrNull()
+            assertTrue(failure is CancellationException)
+            val profile = checkNotNull(dao.profile(favorite.workKey))
+            assertEquals("", profile.lastError)
+            assertEquals("已有摘要", profile.summary)
+        }
+        Unit
+    }
+
+    @Test
     fun chapterPreviewRequiresExplicitSaveAndChecksUnicodeLimit() = runBlocking {
         withDatabase { db ->
             val dao = db.stories()

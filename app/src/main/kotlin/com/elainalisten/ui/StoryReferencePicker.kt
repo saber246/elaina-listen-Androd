@@ -134,8 +134,10 @@ private fun FavoriteKnowledgePicker(
         if (batchSize > 0) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("第 $progress / $batchSize 部")
-                TextButton(enabled = !stop, onClick = { stop = true }) {
-                    Text(if (stop) "当前作品完成后停止" else "取消")
+                TextButton(onClick = {
+                    if (stop) actions.cancel() else stop = true
+                }) {
+                    Text(if (stop) "立即取消" else "取消")
                 }
             }
         } else {
