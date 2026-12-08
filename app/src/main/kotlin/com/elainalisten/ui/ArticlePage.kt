@@ -69,6 +69,9 @@ import com.elainalisten.tts.DownloadedArticle
 import com.elainalisten.ui.theme.AppearancePreferences
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -121,11 +124,11 @@ private fun ArticleContent(
         value = if (translationAvailable) withContext(Dispatchers.Default) { FullTranslationPlan(article, scope) } else null
     }
     val plan = loadedPlan?.takeIf { it.article == article && it.chapter == scope && translationAvailable }
-    val translationData = if (plan != null) {
+    val translationData: Triple<com.elainalisten.ai.FullTranslationState, ReadableArticle?, ReadableArticle?>? = if (plan != null) {
         val flow = remember(plan) {
             app.database.translations().forWork(plan.workId).map { rows ->
                 val progress = plan.state(rows)
-                progress to plan.translated(progress)
+                Triple(progress, plan.translated(progress), plan.partial(progress))
             }.flowOn(Dispatchers.Default)
         }
         androidx.compose.runtime.key(plan) {
@@ -134,13 +137,46 @@ private fun ArticleContent(
     } else null
     val translationState = translationData?.first
     val translated = translationData?.second
+    val partial = translationData?.third
+    val hasPartial = (translationState?.done ?: 0) > 0
+    fun Boolean?.orFalse() = this == true
     val playingThisTranslation = plan != null && playback?.translationId == plan.trackId
     var displayTranslation by rememberSaveable(article) { mutableStateOf<Boolean?>(null) }
-    val showTranslated = translated != null && (displayTranslation ?: playingThisTranslation)
-    val visible = if (showTranslated) checkNotNull(translated) else article
+    val showTranslated = hasPartial && (displayTranslation ?: playingThisTranslation)
+    val visible = if (showTranslated) checkNotNull(partial) else article
     val chapterOffset = if (showTranslated) plan?.chapter ?: 0 else 0
     val translationTitle = if (seriesChapter) R.string.full_translation_chapter else R.string.full_translation_work
     var confirmTranslation by remember(plan) { mutableStateOf(false) }
+    var request by remember(plan) { mutableStateOf<Job?>(null) }
+    var tried by remember(plan) { mutableStateOf(false) }
+    var problem by remember(plan) { mutableStateOf<String?>(null) }
+    val translationScope = androidx.compose.runtime.rememberCoroutineScope()
+    val storageError = stringResource(R.string.full_translation_storage_error)
+    val cancelled = stringResource(R.string.full_translation_cancelled)
+    fun startTranslation() {
+        if (request != null || plan == null || translationState == null) return
+        tried = true
+        problem = null
+        val playbackPosition = playback?.let { it.chapterIndex to it.paragraphIndex }
+            ?.takeIf { playback?.translationId == null && plan.paragraphs.any { item -> item.chapter == it.first && item.paragraph == it.second } }
+        val chosen = playbackPosition ?: (selectedChapter to selectedParagraph)
+            .takeIf { pair -> plan.paragraphs.any { it.chapter == pair.first && it.paragraph == pair.second } }
+            ?: plan.paragraphs.firstOrNull()?.let { it.chapter to it.paragraph }
+        request = translationScope.launch {
+            try {
+                app.fullTranslations.translate(plan, app.aiSettings.endpoint(com.elainalisten.ai.AiUse.Translation), chosen)
+            } catch (failure: CancellationException) {
+                if (request?.isCancelled == true) problem = cancelled
+                throw failure
+            } catch (failure: com.elainalisten.ai.AiFailure) {
+                problem = failure.description
+            } catch (_: Exception) {
+                problem = storageError
+            } finally {
+                request = null
+            }
+        }
+    }
     val originalAnchor = playback?.let { it.chapterIndex to it.paragraphIndex } ?: currentParagraph
     val matchesPlayback = if (showTranslated) playingThisTranslation else playback?.translationId == null
     val visibleAnchor = originalAnchor?.takeIf { matchesPlayback }
@@ -197,14 +233,14 @@ private fun ArticleContent(
     }
     val returnToPlayback = target != null && !followPlayback
     Column(Modifier.fillMaxSize()) {
-        if (translated != null && plan != null && reading != null) {
+        if (hasPartial && plan != null && reading != null) {
             FlowRow(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 FilterChip(!showTranslated, { displayTranslation = false },
                     label = { Text(stringResource(R.string.full_translation_original)) })
                 FilterChip(showTranslated, { displayTranslation = true },
                     label = { Text(stringResource(R.string.full_translation_result)) })
-                if (showTranslated && !playingThisTranslation) {
+                if (showTranslated && translated != null && !playingThisTranslation) {
                     TextButton(onClick = {
                         reading.playTranslation(plan, translated, selectedChapter, selectedParagraph,
                             alignPlayback = true, downloadSource, resumeSaved = true)
@@ -214,6 +250,15 @@ private fun ArticleContent(
                         val (chapter, paragraph) = originalAnchor ?: (selectedChapter to selectedParagraph)
                         reading.readFromOriginal(article, chapter, paragraph, downloadSource, resumeSaved = true)
                     }) { Text(stringResource(R.string.reader_listen_original)) }
+                }
+            }
+            if (request != null && showTranslated) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                    Text(stringResource(R.string.full_translation_progress, translationState?.done ?: 0, translationState?.total ?: 0),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { (translationState?.done ?: 0).toFloat() / (translationState?.total ?: 1).coerceAtLeast(1) },
+                        modifier = Modifier.fillMaxWidth())
                 }
             }
         }
@@ -247,9 +292,12 @@ private fun ArticleContent(
                         }
                         if (onRead != null || showTranslated) {
                             if (showStart) Button(onClick = {
-                                if (showTranslated) checkNotNull(reading).playTranslation(checkNotNull(plan), visible,
-                                    chapterOffset, 0, alignPlayback = false, downloadSource)
-                                else onRead?.invoke(0, 0)
+                                if (showTranslated && translationState?.isCompleted(chapterOffset, 0) == true) {
+                                    checkNotNull(reading).playTranslation(checkNotNull(plan), checkNotNull(translated),
+                                        chapterOffset, 0, alignPlayback = false, downloadSource)
+                                } else if (showTranslated) {
+                                    onRead?.invoke(chapterOffset, 0)
+                                } else onRead?.invoke(0, 0)
                             }) { Text(stringResource(R.string.article_start)) }
                             Text(
                                 stringResource(R.string.article_long_press),
@@ -290,6 +338,7 @@ private fun ArticleContent(
                             ReadingParagraph(
                                 paragraph, highlight, currentCharacter, followPlayback,
                                 interactions.testTag("article-paragraph-$chapterIndex-$index"),
+                                showTranslated && translationState?.isCompleted(originalChapter, index) == false,
                             )
                             if (menuOpen) {
                                 DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
@@ -298,7 +347,7 @@ private fun ArticleContent(
                                             text = { Text(stringResource(R.string.article_read_paragraph)) },
                                             onClick = {
                                                 menuOpen = false
-                                                if (showTranslated) checkNotNull(reading).playTranslation(checkNotNull(plan), visible,
+                                                if (showTranslated && translationState?.isCompleted(originalChapter, index) == true) checkNotNull(reading).playTranslation(checkNotNull(plan), checkNotNull(translated),
                                                     originalChapter, index, alignPlayback = false, downloadSource)
                                                 else onRead?.invoke(originalChapter, index)
                                             },
@@ -334,10 +383,10 @@ private fun ArticleContent(
                     }
                 }
             }
-            if (floatingActions && actionsShown && (available.isNotEmpty() || fromParagraph && plan != null && translated == null)) {
+            if (floatingActions && actionsShown && (available.isNotEmpty() || fromParagraph && plan != null && !translationState?.complete.orFalse())) {
                 ArticleActions(available, actions.queue,
                     Modifier.align(Alignment.TopCenter).padding(horizontal = 20.dp, vertical = 6.dp)) {
-                    if (fromParagraph && plan != null && translated == null) {
+                    if (fromParagraph && plan != null && !translationState?.complete.orFalse()) {
                         TextButton(enabled = translationState != null && plan.paragraphs.isNotEmpty(),
                             onClick = { confirmTranslation = true }, modifier = Modifier.testTag("full-translation-action")) {
                             Text(stringResource(translationTitle))
@@ -353,8 +402,12 @@ private fun ArticleContent(
             }
         }
     }
-    if (confirmTranslation && plan != null) {
-        FullTranslationDialog(app, plan, translationState, translationTitle, onClose = { confirmTranslation = false })
+    if (confirmTranslation && plan != null && translationState != null) {
+        FullTranslationDialog(app, plan, translationState, translationTitle,
+            busy = request != null, tried = tried, problem = problem,
+            onStart = ::startTranslation, onCancel = { request?.cancel() },
+            onCollapse = { confirmTranslation = false; displayTranslation = true },
+            onClose = { confirmTranslation = false })
     }
     selection?.let { TranslationDialog(app, article, it, onClose = { selection = null }) }
     savedTranslation?.let { saved ->
@@ -383,7 +436,7 @@ private fun ArticleActions(
 }
 
 @Composable
-private fun ReadingParagraph(text: String, highlight: IntRange?, currentCharacter: Int?, followPlayback: Boolean, modifier: Modifier) {
+private fun ReadingParagraph(text: String, highlight: IntRange?, currentCharacter: Int?, followPlayback: Boolean, modifier: Modifier, untranslated: Boolean = false) {
     val requester = remember { BringIntoViewRequester() }
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
     val bounds = layout?.let { measured ->
@@ -417,6 +470,7 @@ private fun ReadingParagraph(text: String, highlight: IntRange?, currentCharacte
         }
     }
     val highlighted = if (highlight == null) Modifier else Modifier.testTag("highlighted-sentence")
-    Text(body, modifier.fillMaxWidth().padding(vertical = 3.dp).then(highlighted).bringIntoViewRequester(requester),
+    val displayText = if (untranslated) buildAnnotatedString { append(body); addStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant), 0, body.length) } else body
+    Text(displayText, modifier.fillMaxWidth().padding(vertical = 3.dp).then(highlighted).bringIntoViewRequester(requester),
         style = MaterialTheme.typography.bodyLarge, onTextLayout = { layout = it })
 }

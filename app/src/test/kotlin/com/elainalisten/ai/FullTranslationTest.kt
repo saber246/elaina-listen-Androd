@@ -81,6 +81,32 @@ class FullTranslationTest {
         assertEquals(2, translationSplit("🟣あ"))
     }
 
+    @Test
+    fun translatesRequestedParagraphFirstAndBuildsPartialArticle() = runBlocking {
+        val dao = MemoryTranslations()
+        val plan = FullTranslationPlan(article(listOf("原文甲。", "原文乙。", "原文丙。")), null)
+        val sent = mutableListOf<String>()
+        var stopAtLast = true
+        val store = FullTranslationStore(dao) { _, prompt ->
+            sent += prompt.input
+            if (prompt.input == "原文丙。" && stopAtLast) throw CancellationException()
+            "译${prompt.input}"
+        }
+
+        try {
+            store.translate(plan, AiEndpoint.default, start = 0 to 1)
+            error("expected cancellation")
+        } catch (_: CancellationException) { }
+
+        assertEquals(listOf("原文乙。", "原文甲。", "原文丙。"), sent)
+        val rows = dao.loadForWork(plan.workId)
+        val state = plan.state(rows)
+        assertTrue(state.isCompleted(0, 1))
+        assertEquals(listOf("译原文甲。", "译原文乙。", "原文丙。"), plan.partial(state).chapters.single().paragraphs)
+        assertEquals(null, plan.translated(state))
+        stopAtLast = false
+    }
+
     private fun article(paragraphs: List<String>) =
         ReadableArticle("作品", "https://example.org/story", listOf(Chapter("一", paragraphs)))
 

@@ -331,6 +331,7 @@
     <string name="full_translation_retry">翻译剩余段落</string>
     <string name="full_translation_send">确认翻译</string>
     <string name="full_translation_cancel">取消翻译</string>
+    <string name="full_translation_collapse">收起</string>
     <string name="full_translation_cancelled">已取消。已完成的译文已保存，可继续翻译剩余段落。</string>
     <string name="full_translation_storage_error">保存译文失败，请重试。</string>
     <string name="full_translation_original">原文</string>

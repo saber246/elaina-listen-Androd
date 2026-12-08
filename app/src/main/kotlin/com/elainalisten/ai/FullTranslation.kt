@@ -57,6 +57,19 @@ internal class FullTranslationPlan(val article: ReadableArticle, val chapter: In
         }
         return ReadableArticle(article.title, null, translatedChapters)
     }
+
+    fun partial(state: FullTranslationState): ReadableArticle {
+        val values = paragraphs.associate { (chapter, paragraph, text) ->
+            (chapter to paragraph) to state.find(chapter, paragraph, key(0, text.length))
+                ?.translation?.takeIf(String::isNotBlank)
+        }
+        val sourceChapters = if (chapter == null) article.chapters else listOf(article.chapters[chapter])
+        val translatedChapters = sourceChapters.mapIndexed { position, source ->
+            val index = if (chapter == null) position else chapter
+            source.copy(paragraphs = source.paragraphs.mapIndexed { paragraph, text -> values[index to paragraph] ?: text })
+        }
+        return ReadableArticle(article.title, null, translatedChapters)
+    }
 }
 
 internal class FullTranslationState(
@@ -76,6 +89,8 @@ internal class FullTranslationState(
     val complete = total > 0 && done == total
     val fragments = rows.values.count { it.translation.isNotBlank() && (it.chapter to it.paragraph) !in completed }
 
+    fun isCompleted(chapter: Int, paragraph: Int) = (chapter to paragraph) in completed
+
     fun find(chapter: Int, paragraph: Int, key: String) = rows[Triple(chapter, paragraph, key)]
 }
 
@@ -85,14 +100,18 @@ internal class FullTranslationStore(
 ) {
     private val active = Mutex()
 
-    suspend fun translate(plan: FullTranslationPlan, endpoint: AiEndpoint) = active.withLock {
+    suspend fun translate(plan: FullTranslationPlan, endpoint: AiEndpoint, start: Pair<Int, Int>? = null) = active.withLock {
         val article = plan.article
         // Check the entire confirmed scope before sending any batch, including markers across trim boundaries.
         if (article.incomplete || plan.restricted) {
             throw AiFailure("这份正文无法通过当前翻译服务的内容检查。")
         }
         val previous = plan.state(dao.loadForWork(plan.workId))
-        for (paragraph in plan.paragraphs) {
+        val ordered = start?.let { requested ->
+            plan.paragraphs.firstOrNull { it.chapter == requested.first && it.paragraph == requested.second }
+                ?.let { first -> listOf(first) + plan.paragraphs.filterNot { it == first } }
+        } ?: plan.paragraphs
+        for (paragraph in ordered) {
             currentCoroutineContext().ensureActive()
             translateRange(plan, previous, paragraph, endpoint, 0, paragraph.text.length)
         }
