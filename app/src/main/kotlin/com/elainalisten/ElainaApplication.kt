@@ -36,7 +36,13 @@ open class ElainaApplication : Application() {
         com.elainalisten.comic.data.ComicLibraryRepository(com.elainalisten.comic.data.ComicDatabase.open(this).comics())
     }
     internal val comicSettings by lazy { getSharedPreferences("comic-settings", MODE_PRIVATE) }
-    internal val comicImages by lazy { com.elainalisten.comic.data.ComicImages(this) }
+    internal val comicImages by lazy {
+        com.elainalisten.comic.data.ComicImages(this) { page ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                com.elainalisten.comic.source.EhComicSource(browser).image(page)
+            }
+        }
+    }
     internal val comicDownloads by lazy { com.elainalisten.comic.data.ComicDownloads(this, comics.dao, comicImages) }
     internal val comicSync by lazy {
         com.elainalisten.comic.source.ComicFavoriteSync(comics, getSharedPreferences("comic-sync", MODE_PRIVATE))

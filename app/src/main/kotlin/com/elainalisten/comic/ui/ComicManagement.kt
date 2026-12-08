@@ -24,6 +24,7 @@ internal fun ComicManagement(app: ElainaApplication, onOpen: (String) -> Unit, o
     val works by app.comics.works.collectAsStateWithLifecycle(emptyList())
     val downloads by app.comics.downloads.collectAsStateWithLifecycle(emptyList())
     var mode by remember { mutableStateOf(app.defaultComicMode()) }
+    var eh by remember { mutableStateOf(app.comicSettings.getBoolean("eh-enabled", false)) }
     var jm by remember { mutableStateOf(app.comicSettings.getBoolean("jm-enabled", false)) }
     var modeDialog by rememberSaveable { mutableStateOf(false) }
     var list by rememberSaveable { mutableIntStateOf(0) }
@@ -31,6 +32,7 @@ internal fun ComicManagement(app: ElainaApplication, onOpen: (String) -> Unit, o
     val scope = rememberCoroutineScope()
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     var syncJob by remember { mutableStateOf<Job?>(null) }
+    var unavailableRanges by remember { mutableIntStateOf(0) }
     var downloadRanges by remember { mutableStateOf<List<ComicDownloadRange>?>(null) }
     var removal by remember { mutableStateOf<ComicDownload?>(null) }
     var cacheDialog by rememberSaveable { mutableStateOf(false) }
@@ -78,6 +80,13 @@ internal fun ComicManagement(app: ElainaApplication, onOpen: (String) -> Unit, o
                     app.comicSettings.edit().putBoolean("jm-enabled", it).apply()
                 })
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("绅士漫画 · 成人来源")
+                Switch(eh, onCheckedChange = {
+                    eh = it
+                    app.comicSettings.edit().putBoolean("eh-enabled", it).apply()
+                })
+            }
             TextButton(onClick = onBrowser) { Text("去浏览器") }
             TextButton(onClick = { cacheDialog = true }) { Text("清理漫画缓存") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -90,11 +99,25 @@ internal fun ComicManagement(app: ElainaApplication, onOpen: (String) -> Unit, o
             item {
                 Button(onClick = { runAction {
                     val available = works.filter { it.source != "local" }
-                    val ranges = available.map { ComicDownloadRange(it.id) }.filter {
-                        app.comicDownloads.allPages(it).isNotEmpty()
+                    val ranges = available.mapNotNull { work ->
+                        val range = ComicDownloadRange(work.id)
+                        if (app.comicDownloads.allPages(range).isEmpty() && work.source == "pixiv") {
+                            try {
+                                com.elainalisten.comic.source.PixivComicSource(app.browser).read(work.reference).save(app.comics)
+                                kotlinx.coroutines.delay(850)
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (_: Exception) {
+                                return@mapNotNull null
+                            }
+                        }
+                        range.takeIf { app.comicDownloads.allPages(it).isNotEmpty() }
                     }
-                    if (ranges.isEmpty()) message = "请先打开联网作品并读取图页清单"
-                    else downloadRanges = ranges
+                    if (ranges.isEmpty()) message = "请先在浏览器打开相应来源，再读取作品图页清单"
+                    else {
+                        downloadRanges = ranges
+                        unavailableRanges = available.size - ranges.size
+                    }
                 } }) { Text("一键全部下载") }
             }
             if (downloads.isEmpty()) item { Text("列表为空") }
@@ -137,7 +160,7 @@ internal fun ComicManagement(app: ElainaApplication, onOpen: (String) -> Unit, o
         }
     }
     downloadRanges?.let { ranges ->
-        ConfirmComicDownload(app, ranges, { downloadRanges = null }) {
+        ConfirmComicDownload(app, ranges, { downloadRanges = null }, unavailableRanges) {
             downloadRanges = null
             runAction { app.comicDownloads.enqueue(ranges) }
         }
@@ -179,6 +202,7 @@ internal fun ConfirmComicDownload(
     app: ElainaApplication,
     ranges: List<ComicDownloadRange>,
     onDismiss: () -> Unit,
+    unavailable: Int = 0,
     onConfirm: () -> Unit,
 ) {
     var failed by remember { mutableStateOf(false) }
@@ -190,13 +214,14 @@ internal fun ConfirmComicDownload(
     AlertDialog(onDismissRequest = onDismiss, title = { Text("确认下载") },
         text = {
             val summary = estimate
-            Text(when {
+            val summaryText = when {
                 failed -> "无法估算，请重试"
                 summary == null -> "正在估算"
                 summary.pages == 0 -> "所选范围没有新增待下载页"
                 else -> "${summary.pages} 页 · ${"%.1f".format(summary.bytes / 1_000_000.0)} MB" +
                     if (summary.unknown > 0) "，另有 ${summary.unknown} 页大小未知" else ""
-            })
+            }
+            Text(if (unavailable > 0) "$summaryText\n另有 $unavailable 部作品的清单暂不可读。" else summaryText)
         }, confirmButton = { TextButton(onClick = onConfirm, enabled = (estimate?.pages ?: 0) > 0) { Text("加入队列") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } })
 }

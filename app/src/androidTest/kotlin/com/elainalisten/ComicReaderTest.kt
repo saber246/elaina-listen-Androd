@@ -46,6 +46,22 @@ class ComicReaderTest {
             compose.onNodeWithContentDescription("返回").performClick()
             compose.waitUntil(5_000) { runBlocking { app.comics.dao.progress(work.id)?.page == 2 } }
             assertEquals(2, runBlocking { app.comics.dao.progress(work.id)?.page })
+            compose.onAllNodesWithText(work.title).onLast().performClick()
+            compose.onNodeWithContentDescription("阅读设置").performClick()
+            compose.onNodeWithText("上下连续滚动").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("第 3 页").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("第 3 页").performTouchInput { swipeDown() }
+            compose.onNodeWithContentDescription("返回").performClick()
+            compose.waitUntil(5_000) {
+                val stored = runBlocking { app.comics.dao.progress(work.id) }
+                stored != null && (stored.page < 2 || stored.fraction > 0)
+            }
+            val stored = runBlocking { app.comics.dao.progress(work.id) }!!
+            compose.onAllNodesWithText(work.title).onLast().performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("${stored.page + 1} / 3").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithContentDescription("返回").performClick()
         } finally {
             runBlocking {
                 app.comics.dao.removeWork(work.id)

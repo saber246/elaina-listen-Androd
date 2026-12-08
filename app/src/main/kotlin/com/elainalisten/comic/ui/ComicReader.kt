@@ -50,9 +50,9 @@ private data class ComicReading(
 @Composable
 internal fun ComicReader(app: ElainaApplication, id: String, onBack: () -> Unit) {
     var revision by remember { mutableIntStateOf(0) }
-    var unavailable by remember { mutableStateOf(false) }
+    var unavailable by remember { mutableStateOf<String?>(null) }
     val reading by produceState<ComicReading?>(null, id, revision) {
-        unavailable = false
+        unavailable = null
         try {
             val work = app.comics.dao.work(id)
             if (work?.source == "pixiv" && app.comics.dao.chapters(id).isEmpty()) {
@@ -60,19 +60,23 @@ internal fun ComicReader(app: ElainaApplication, id: String, onBack: () -> Unit)
             }
             val chapters = app.comics.dao.chapters(id)
             value = work?.takeIf { chapters.isNotEmpty() }?.let { ComicReading(it, chapters, app.comics.dao.progress(id)) }
-            unavailable = value == null
+            if (value == null) unavailable = "作品或图页清单不可读"
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
-            unavailable = true
+        } catch (error: Exception) {
+            unavailable = comicError(error, "作品或图页清单不可读")
         }
     }
     val loaded = reading
     if (loaded == null) {
         Column {
             TextButton(onClick = onBack) { Text("返回") }
-            if (unavailable) TextButton(onClick = { revision++ }) { Text("作品或图页清单不可读，重试") }
-            else CircularProgressIndicator()
+            val message = unavailable
+            if (message == null) CircularProgressIndicator()
+            else {
+                Text(message, Modifier.padding(16.dp))
+                TextButton(onClick = { revision++ }) { Text("重试") }
+            }
         }
     } else key(id, revision) {
         ComicReaderContent(app, loaded, onBack) { revision++ }
@@ -309,12 +313,12 @@ private fun ComicImage(page: ComicPage, modifier: Modifier, onTap: (Float) -> Un
     var zoom by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var attempt by remember { mutableIntStateOf(0) }
-    var failure by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<String?>(null) }
     val image by produceState<Any?>(null, page, attempt) {
         value = try { app.comicImages.image(page) } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
-            failure = true
+        } catch (error: Exception) {
+            failure = comicError(error, "图片不可读")
             null
         }
     }
@@ -347,16 +351,16 @@ private fun ComicImage(page: ComicPage, modifier: Modifier, onTap: (Float) -> Un
                         translationX = offset.x
                         translationY = offset.y
                     },
-                onSuccess = { failure = false },
-                onError = { failure = true },
+                onSuccess = { failure = null },
+                onError = { if (image != null) failure = "图片不可读" },
             )
         }
-        if (failure) Card {
+        failure?.let { message -> Card {
             Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("图片不可读")
-                TextButton(onClick = { failure = false; attempt++ }) { Text("重试") }
+                Text(message)
+                TextButton(onClick = { failure = null; attempt++ }) { Text("重试") }
                 if (onAuthorize != null) TextButton(onClick = onAuthorize) { Text("重新授权目录") }
             }
-        }
+        } }
     }
 }

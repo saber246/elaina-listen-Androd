@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import com.elainalisten.comic.source.ComicSourceException
 import com.elainalisten.comic.source.PixivComicSource
 import com.elainalisten.comic.source.JmComicSource
+import com.elainalisten.comic.source.EhComicSource
 import com.elainalisten.comic.source.comicHttps
 import com.elainalisten.comic.image.JmPageRestoration
 import java.io.File
@@ -20,7 +21,10 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-internal class ComicImages(private val context: Context) {
+internal class ComicImages(
+    private val context: Context,
+    private val resolveGalleryPage: suspend (String) -> String = { throw ComicSourceException("请先打开来源浏览器") },
+) {
     private val pages = context.cacheDir.resolve("comic-pages")
     private val covers = context.cacheDir.resolve("comic-covers")
     private val downloads = context.filesDir.resolve("comic-downloads")
@@ -135,11 +139,17 @@ internal class ComicImages(private val context: Context) {
     }
 
     private suspend fun transfer(reference: String, target: File) {
-        val uri = comicHttps(reference) ?: throw ComicSourceException("此图页地址不可用")
-        val request = Request.Builder().url(reference.substringBefore('#'))
+        val source = comicHttps(reference) ?: throw ComicSourceException("此图页地址不可用")
+        val ehPage = EhComicSource.imagePage(source) != null
+        val image = if (ehPage && settings.getBoolean("eh-enabled", false)) resolveGalleryPage(reference) else reference
+        val uri = comicHttps(image) ?: throw ComicSourceException("此图页地址不可用")
+        val request = Request.Builder().url(image.substringBefore('#'))
         when {
             PixivComicSource.isPixivImage(reference) -> request.header("Referer", "https://www.pixiv.net/")
             JmComicSource.isImage(uri) && settings.getBoolean("jm-enabled", false) -> Unit
+            EhComicSource.isImage(uri) && settings.getBoolean("eh-enabled", false) -> {
+                if (ehPage) request.header("Referer", "https://${source.host}/")
+            }
             else -> throw ComicSourceException("此图页地址不可用")
         }
         val temporary = File(target.parentFile, target.name + ".part")
