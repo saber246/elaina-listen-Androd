@@ -48,6 +48,7 @@ elaina listen 是一款 Android 中文听书应用。打开小说或文章网页
 - [正式版维护规范](AGENTS.md)
 - [构建与安装](docs/build.md)
 - [架构与数据流](docs/architecture.md)
+- [漫画模块架构方案](docs/comic-reader.md)
 - [测试记录](docs/testing.md)
 - [开发环境与早期开发记录](docs/development.md)
 - [MCP 接入](docs/mcp.md)
