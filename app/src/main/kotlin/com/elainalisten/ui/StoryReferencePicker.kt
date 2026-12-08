@@ -232,12 +232,16 @@ private fun FavoriteKnowledgePicker(
             })
     }
     editing?.let { entry ->
+        val tagLines = tagsText.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
+        val tagsValid = tagLines.size <= 8 && tagLines.all { InterestProfile.manualInput(it) != null }
         val tags = InterestProfile.clean(tagsText.lineSequence().asIterable())
         AlertDialog(onDismissRequest = { if (!actions.busy) editing = null }, title = { Text("编辑知识库条目") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     StoryField(entry.summary, { editing = entry.copy(summary = it) }, "摘要")
                     StoryField(tagsText, { tagsText = it }, "标签（每行一个）")
+                    Text("每行一个，最多 8 个，每个不超过 12 个字",
+                        color = if (tagsValid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
                     StoryField(entry.style, { editing = entry.copy(style = it) }, "文风")
                     StoryField(entry.pacing, { editing = entry.copy(pacing = it) }, "叙事节奏")
                     StoryFeedback(actions)
@@ -245,7 +249,7 @@ private fun FavoriteKnowledgePicker(
             },
             confirmButton = {
                 TextButton(enabled = entry.summary.isNotBlank() && entry.summary.codePointCount(0, entry.summary.length) <= 300 &&
-                    tags.isNotEmpty() && entry.style.isNotBlank() && entry.pacing.isNotBlank() && !actions.busy, onClick = {
+                    tagsValid && entry.style.isNotBlank() && entry.pacing.isNotBlank() && !actions.busy, onClick = {
                     actions.run {
                         dao.saveProfile(entry.copy(tags = JSONArray(tags).toString(), updatedAt = System.currentTimeMillis()))
                         editing = null
