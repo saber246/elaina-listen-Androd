@@ -34,6 +34,7 @@ internal fun ComicManagement(app: ElainaApplication, onOpen: (String) -> Unit, o
     val scope = rememberCoroutineScope()
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     var syncJob by remember { mutableStateOf<Job?>(null) }
+    var syncProgress by remember { mutableStateOf<String?>(null) }
     var unavailableRanges by remember { mutableIntStateOf(0) }
     var downloadRanges by remember { mutableStateOf<List<ComicDownloadRange>?>(null) }
     var removal by remember { mutableStateOf<ComicDownload?>(null) }
@@ -64,17 +65,24 @@ internal fun ComicManagement(app: ElainaApplication, onOpen: (String) -> Unit, o
                 else {
                     syncJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                         try {
-                            val amount = app.comicSync.pixiv(app.browser)
-                            message = "已核对 $amount 部 Pixiv 收藏"
+                            val results = app.comicSync.all(app.browser) { syncProgress = it }
+                            val counts = results.joinToString(" · ") { "${it.label} ${it.count ?: "—"} 部" }
+                            val errors = results.mapNotNull { result -> result.error?.let { "${result.label}：$it" } }
+                            message = (listOf(counts) + errors).joinToString("；")
                         } catch (error: CancellationException) {
+                            message = "同步已取消"
                             throw error
                         } catch (error: Exception) {
                             message = comicError(error, "同步失败，已保存断点")
-                        } finally { syncJob = null }
+                        } finally {
+                            syncProgress = null
+                            syncJob = null
+                        }
                     }
                     syncJob?.start()
                 }
-            }) { Text(if (syncJob == null) "同步 Pixiv 收藏" else "取消同步") }
+            }) { Text(if (syncJob == null) "一键同步收藏" else "取消同步") }
+            syncProgress?.let { Text(it) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("禁漫 · 成人来源")
                 Switch(jm, onCheckedChange = {

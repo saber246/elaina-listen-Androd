@@ -311,3 +311,9 @@ GT7 真机尚未接入。待使用应用内 Pixiv 登录会话，在相同筛选
 - Android 17 x86_64 模拟器定向运行 24 项测试，全部通过。包括三种阅读模式的断点、独立漫画库与旧听书库迁移、下载去重和缺页核对、缓存与离线副本的切块还原。
 - 在桌面安装器使用的原项目目录构建 ARM64 Debug APK，核对 `com.elainalisten`、`2.0.0 (38)`、`arm64-v8a` 和 APK v2 签名。未安装到 realme GT Neo2T 或 realme GT7。
 - 尚需真实会话验证在线导入、Pixiv 收藏与联网下载。禁漫和绅士漫画的收藏分页需要真实账号核实，目前仅提供从浏览器导入。后台锁屏朗读和站点验证流程仍待真机验收。
+
+## 绅士漫画迁移与三源收藏同步（2026-12-08）
+
+- 在原项目目录运行 `gradlew.bat :app:testDebugUnitTest :app:assembleDebug -PelainaAbi=arm64-v8a`，55 项 JVM 单元测试通过。Wnacg 的 3 项合成 HTML 测试覆盖地址识别、单章图序、合集分页去重、异常与取消、图床白名单。
+- ARM64 Debug APK 已核对包名 `com.elainalisten`、版本 `2.1.0 (38)`、ABI `arm64-v8a` 和 APK v2 签名。真机未验证。
+- 三站真实登录与收藏分页、失败及取消后续跑、wnacg 图床域名和在线阅读及下载待真机验收。

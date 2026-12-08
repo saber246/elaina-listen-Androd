@@ -41,7 +41,7 @@ open class ElainaApplication : Application() {
     }
     internal val comicDownloads by lazy { com.elainalisten.comic.data.ComicDownloads(this, comics.dao, comicImages) }
     internal val comicSync by lazy {
-        com.elainalisten.comic.source.ComicFavoriteSync(comics, getSharedPreferences("comic-sync", MODE_PRIVATE))
+        com.elainalisten.comic.source.ComicFavoriteSync(this, comics, getSharedPreferences("comic-sync", MODE_PRIVATE))
     }
     internal val database by lazy { BookmarkDatabase.open(this) }
     internal val aiSettings by lazy { AiSettings(this) }
