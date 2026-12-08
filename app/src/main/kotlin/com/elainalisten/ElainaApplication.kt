@@ -37,11 +37,7 @@ open class ElainaApplication : Application() {
     }
     internal val comicSettings by lazy { getSharedPreferences("comic-settings", MODE_PRIVATE) }
     internal val comicImages by lazy {
-        com.elainalisten.comic.data.ComicImages(this) { page ->
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                com.elainalisten.comic.source.EhComicSource(browser).image(page)
-            }
-        }
+        com.elainalisten.comic.data.ComicImages(this, comics.dao::work)
     }
     internal val comicDownloads by lazy { com.elainalisten.comic.data.ComicDownloads(this, comics.dao, comicImages) }
     internal val comicSync by lazy {

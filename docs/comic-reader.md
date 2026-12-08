@@ -43,9 +43,9 @@
 | Pixiv 多图 | 复用 `PixivPageReader` 的 WebView 同源读取模式获取页序与图片引用 | 同步需登录，阅读依作品访问权限 | 应用页缓存与离线下载；图片沿用 pximg.net Referer 规则 | 中 | 批量同步的账号风控 |
 | 本地图片文件夹 | 系统目录选择器持久化读取授权，按导入时确定的自然页序读取 | 无账号，需系统目录授权 | 原地读取、不复制、不上传；封面可用本地缓存 | 低 | 大图解码内存 |
 | 禁漫 | 浏览器会话读取章节与页引用，显示端按页还原打乱的切块 | 设置中手动开启；访问依站点会话，收藏需登录 | 保存原始图片；解码后还原显示 | 高 | 切块还原 |
-| 绅士漫画 | 经浏览器 WebView 正常访问，站点要求验证时在页面内完成；由页面读取章节和页引用 | 设置中手动开启；访问依站点会话，收藏需登录 | 应用页缓存与离线下载 | 高 | 防护盾要求走 WebView，页面结构易变 |
+| 绅士漫画（wnacg.com） | 经浏览器 WebView 读取作品、合集章节和图页清单 | 设置中手动开启；访问依站点会话，收藏需登录 | 应用页缓存与离线下载 | 高 | 防护盾要求走 WebView，页面结构易变 |
 
-禁漫和绅士漫画默认关闭，导入及同步得到的作品保留成人分级标记。两站收藏分页与增量能力在实施时核实。
+禁漫和绅士漫画默认关闭，导入及同步得到的作品保留成人分级标记。两站的实际收藏分页仍需登录后验收。
 
 ### 一键同步收藏
 
@@ -139,8 +139,8 @@
 
 ### 阶段 5 · 绅士漫画来源
 
-- 文件：`app/src/main/kotlin/com/elainalisten/comic/source/EhComicSource.kt`、`app/src/main/kotlin/com/elainalisten/comic/ui/ComicManagement.kt`、`README.md`（补充可选来源）、`docs/architecture.md`、`docs/testing.md`。
-- 成功：手动开启后从正常可访问的 WebView 页面导入作品和页清单，保留分级；收藏分页核实后接入同步。失败：防护盾、会话过期或结构变化时引导回浏览器或重试。取消：关闭验证或取消导入不保存未完成作品。
+- 文件：`app/src/main/kotlin/com/elainalisten/comic/source/WnacgComicSource.kt`、`app/src/main/kotlin/com/elainalisten/comic/ui/ComicManagement.kt`、`README.md`（补充可选来源）、`docs/architecture.md`、`docs/testing.md`。
+- 成功：手动开启后从浏览器当前作品导入单章或分页合集，保留成人分级。失败：防护盾、会话过期或结构变化时引导回浏览器或重试。取消：关闭验证或取消导入不保存未完成作品。
 - 回归：来源默认关闭，浏览器标签和安全配置沿用现有行为，各来源的同步、下载与进度独立。
 
 ## 七、风险与待决项

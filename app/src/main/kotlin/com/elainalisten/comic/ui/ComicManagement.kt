@@ -24,7 +24,9 @@ internal fun ComicManagement(app: ElainaApplication, onOpen: (String) -> Unit, o
     val works by app.comics.works.collectAsStateWithLifecycle(emptyList())
     val downloads by app.comics.downloads.collectAsStateWithLifecycle(emptyList())
     var mode by remember { mutableStateOf(app.defaultComicMode()) }
-    var eh by remember { mutableStateOf(app.comicSettings.getBoolean("eh-enabled", false)) }
+    var wnacg by remember {
+        mutableStateOf(app.comicSettings.getBoolean("wnacg-enabled", app.comicSettings.getBoolean("eh-enabled", false)))
+    }
     var jm by remember { mutableStateOf(app.comicSettings.getBoolean("jm-enabled", false)) }
     var modeDialog by rememberSaveable { mutableStateOf(false) }
     var list by rememberSaveable { mutableIntStateOf(0) }
@@ -82,9 +84,9 @@ internal fun ComicManagement(app: ElainaApplication, onOpen: (String) -> Unit, o
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("绅士漫画 · 成人来源")
-                Switch(eh, onCheckedChange = {
-                    eh = it
-                    app.comicSettings.edit().putBoolean("eh-enabled", it).apply()
+                Switch(wnacg, onCheckedChange = {
+                    wnacg = it
+                    app.comicSettings.edit().putBoolean("wnacg-enabled", it).apply()
                 })
             }
             TextButton(onClick = onBrowser) { Text("去浏览器") }

@@ -5,7 +5,7 @@ import android.graphics.BitmapFactory
 import com.elainalisten.comic.source.ComicSourceException
 import com.elainalisten.comic.source.PixivComicSource
 import com.elainalisten.comic.source.JmComicSource
-import com.elainalisten.comic.source.EhComicSource
+import com.elainalisten.comic.source.WnacgComicSource
 import com.elainalisten.comic.source.comicHttps
 import com.elainalisten.comic.image.JmPageRestoration
 import java.io.File
@@ -23,7 +23,7 @@ import okhttp3.Request
 
 internal class ComicImages(
     private val context: Context,
-    private val resolveGalleryPage: suspend (String) -> String = { throw ComicSourceException("请先打开来源浏览器") },
+    private val findWork: suspend (String) -> ComicWork? = { null },
 ) {
     private val pages = context.cacheDir.resolve("comic-pages")
     private val covers = context.cacheDir.resolve("comic-covers")
@@ -48,7 +48,7 @@ internal class ComicImages(
         if (work.source == "local") return reference
         return withContext(Dispatchers.IO) {
             files.withLock {
-                fixedCover(work).takeIf { it.valid() } ?: cached(reference, covers)
+                fixedCover(work).takeIf { it.valid() } ?: cached(reference, covers, wnacgHost(work))
             }
         }
     }
@@ -56,7 +56,7 @@ internal class ComicImages(
     suspend fun image(page: ComicPage): Any = if (page.workId.startsWith("local:")) page.reference
     else withContext(Dispatchers.IO) {
         files.withLock {
-            val file = downloads.resolve(relativePath(page)).takeIf { it.valid() } ?: cached(page.reference, pages)
+            val file = downloads.resolve(relativePath(page)).takeIf { it.valid() } ?: cached(page.reference, pages, wnacgHost(page))
             val strips = JmComicSource.strips(page.reference)
             if (strips == null || strips == 0) file else JmPageRestoration.decode(file, strips)
         }
@@ -66,7 +66,7 @@ internal class ComicImages(
         files.withLock {
             val path = relativePath(page)
             val file = downloads.resolve(path)
-            pin(page.reference, pages, file)
+            pin(page.reference, pages, file, wnacgHost(page))
             val strips = JmComicSource.strips(page.reference)
             if (strips != null && strips > 0) {
                 try {
@@ -84,7 +84,7 @@ internal class ComicImages(
 
     suspend fun pinCover(work: ComicWork) = withContext(Dispatchers.IO) {
         val reference = work.cover ?: return@withContext
-        files.withLock { pin(reference, covers, fixedCover(work)) }
+        files.withLock { pin(reference, covers, fixedCover(work), wnacgHost(work)) }
     }
 
     suspend fun remove(work: ComicWork, images: List<ComicPage>, removeCover: Boolean) = withContext(Dispatchers.IO) {
@@ -107,19 +107,26 @@ internal class ComicImages(
 
     fun canFit(bytes: Long): Boolean = context.filesDir.usableSpace >= bytes.coerceAtLeast(0L) + 16L * 1024 * 1024
 
-    private suspend fun pin(reference: String, folder: File, target: File) {
+    private fun wnacgHost(work: ComicWork?): String? =
+        work?.takeIf { it.source == "wnacg" }?.reference?.let(::comicHttps)?.host
+            ?.takeIf(WnacgComicSource::isWorkHost)
+
+    private suspend fun wnacgHost(page: ComicPage): String? =
+        if (page.workId.startsWith("wnacg:")) wnacgHost(findWork(page.workId)) else null
+
+    private suspend fun pin(reference: String, folder: File, target: File, wnacgHost: String?) {
         if (target.valid()) return
         target.parentFile?.mkdirs()
         val cached = cachePath(reference, folder)
         if (cached.valid()) {
             Files.move(cached.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
-        } else transfer(reference, target)
+        } else transfer(reference, target, wnacgHost)
     }
 
-    private suspend fun cached(reference: String, folder: File): File {
+    private suspend fun cached(reference: String, folder: File, wnacgHost: String?): File {
         folder.mkdirs()
         val target = cachePath(reference, folder)
-        if (!target.valid()) transfer(reference, target)
+        if (!target.valid()) transfer(reference, target, wnacgHost)
         target.setLastModified(System.currentTimeMillis())
         trim(target)
         return target
@@ -138,18 +145,19 @@ internal class ComicImages(
         }
     }
 
-    private suspend fun transfer(reference: String, target: File) {
-        val source = comicHttps(reference) ?: throw ComicSourceException("此图页地址不可用")
-        val ehPage = EhComicSource.imagePage(source) != null
-        val image = if (ehPage && settings.getBoolean("eh-enabled", false)) resolveGalleryPage(reference) else reference
-        val uri = comicHttps(image) ?: throw ComicSourceException("此图页地址不可用")
-        val request = Request.Builder().url(image.substringBefore('#'))
+    private suspend fun transfer(reference: String, target: File, wnacgHost: String?) {
+        val uri = comicHttps(reference) ?: throw ComicSourceException("此图页地址不可用")
+        val request = Request.Builder().url(reference.substringBefore('#'))
         when {
+            wnacgHost != null -> {
+                if (!settings.getBoolean("wnacg-enabled", settings.getBoolean("eh-enabled", false))) {
+                    throw ComicSourceException("请先在漫画管理开启绅士漫画")
+                }
+                if (!WnacgComicSource.isImage(uri)) throw ComicSourceException("绅士漫画图页地址不可用")
+                request.header("Referer", "https://$wnacgHost/")
+            }
             PixivComicSource.isPixivImage(reference) -> request.header("Referer", "https://www.pixiv.net/")
             JmComicSource.isImage(uri) && settings.getBoolean("jm-enabled", false) -> Unit
-            EhComicSource.isImage(uri) && settings.getBoolean("eh-enabled", false) -> {
-                if (ehPage) request.header("Referer", "https://${source.host}/")
-            }
             else -> throw ComicSourceException("此图页地址不可用")
         }
         val temporary = File(target.parentFile, target.name + ".part")

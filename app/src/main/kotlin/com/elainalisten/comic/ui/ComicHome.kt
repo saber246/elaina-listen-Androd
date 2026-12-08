@@ -26,7 +26,7 @@ import com.elainalisten.browser.RecommendationHttpError
 import com.elainalisten.comic.data.ComicWork
 import com.elainalisten.comic.source.LocalComicSource
 import com.elainalisten.comic.source.JmComicSource
-import com.elainalisten.comic.source.EhComicSource
+import com.elainalisten.comic.source.WnacgComicSource
 import com.elainalisten.comic.source.ComicSourceException
 import com.elainalisten.comic.source.PixivComicSource
 import kotlinx.coroutines.CancellationException
@@ -135,15 +135,15 @@ internal fun ComicHome(
                 startImport {
                     val url = browser.state.url
                     val jm = JmComicSource(browser)
-                    val eh = EhComicSource(browser)
+                    val wnacg = WnacgComicSource(browser)
                     val source = when {
                         jm.identify(url) != null -> {
                             if (!app.comicSettings.getBoolean("jm-enabled", false)) throw ComicSourceException("请先在漫画管理开启禁漫")
                             jm
                         }
-                        eh.identify(url) != null -> {
-                            if (!app.comicSettings.getBoolean("eh-enabled", false)) throw ComicSourceException("请先在漫画管理开启绅士漫画")
-                            eh
+                        wnacg.identify(url) != null -> {
+                            if (!app.comicSettings.getBoolean("wnacg-enabled", app.comicSettings.getBoolean("eh-enabled", false))) throw ComicSourceException("请先在漫画管理开启绅士漫画")
+                            wnacg
                         }
                         else -> PixivComicSource(browser)
                     }
