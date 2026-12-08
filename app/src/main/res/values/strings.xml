@@ -30,6 +30,8 @@
     <string name="nav_home">听书</string>
     <string name="nav_comic">漫画</string>
     <string name="comic_management">漫画管理</string>
+    <string name="storage_comic_cache">漫画缓存</string>
+    <string name="storage_comic_downloads">漫画下载</string>
     <string name="novel_management">小说管理</string>
     <string name="settings_modules">模块管理</string>
     <string name="settings_appearance_group">外观</string>

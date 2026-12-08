@@ -294,3 +294,8 @@ GT7 真机尚未接入。待使用应用内 Pixiv 登录会话，在相同筛选
 
 - Android 17 x86_64 模拟器运行 NavigationTest 和 ComicReaderTest，共 6 项通过。涵盖底栏、创作入口、合成图片的左右两种翻页方向、保存并恢复页码。
 - Pixiv 登录、本地目录选择与重新授权、连续滚动页内恢复、后台和锁屏朗读留待实机验证。
+
+## 漫画阶段 3 · 收藏、下载与存储
+
+- Android 17 x86_64 模拟器运行 ComicDownloadsTest、ComicReaderTest 和 ReadingStorageTest，3 项通过。覆盖重叠范围估算去重、缺失文件补齐标记、本地图页断点及原存储页清理回归。
+- Pixiv 登录、收藏多页同步、限流、断网续传及整部离线回读需要有效来源会话和实机验证。

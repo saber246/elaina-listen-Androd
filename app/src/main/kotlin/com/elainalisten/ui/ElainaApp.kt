@@ -570,7 +570,9 @@ internal fun ElainaApp(
             composable(Destination.ComicReader.route) { entry ->
                 ComicReader(app, entry.arguments?.getString("comicId").orEmpty()) { navController.popBackStack() }
             }
-            composable(Destination.ComicManagement.route) { ComicManagement(app, ::openComic) }
+            composable(Destination.ComicManagement.route) {
+                ComicManagement(app, ::openComic) { select(Destination.Browser) }
+            }
             composable(Destination.NovelManagement.route) {
                 PageColumn {
                     listOf(Destination.Bookmarks, Destination.Favorites, Destination.Downloads, Destination.Queue)
@@ -878,7 +880,8 @@ internal fun ElainaApp(
                 )
             }
             composable(Destination.Storage.route) {
-                StoragePage(onVoices = { open(Destination.Voices) }, onDownloads = { open(Destination.Downloads) })
+                StoragePage(onVoices = { open(Destination.Voices) }, onDownloads = { open(Destination.Downloads) },
+                    onComics = { open(Destination.ComicManagement) })
             }
             composable(Destination.About.route) { AboutPage() }
         }

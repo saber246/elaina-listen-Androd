@@ -141,7 +141,12 @@ internal fun ComicHome(
 @Composable
 internal fun ComicCover(work: ComicWork, modifier: Modifier) {
     val app = LocalContext.current.applicationContext as ElainaApplication
-    AsyncImage(model = work.cover, imageLoader = app.coverImages.loader, contentDescription = null,
+    val image by produceState<Any?>(null, work.id, work.cover) {
+        value = try { app.comicImages.cover(work) } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) { null }
+    }
+    AsyncImage(model = image, contentDescription = null,
         modifier = modifier, contentScale = ContentScale.Crop)
 }
 

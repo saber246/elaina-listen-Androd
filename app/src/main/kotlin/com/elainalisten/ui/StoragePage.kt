@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 
 @OptIn(coil.annotation.ExperimentalCoilApi::class)
 @Composable
-internal fun StoragePage(onVoices: () -> Unit, onDownloads: () -> Unit) {
+internal fun StoragePage(onVoices: () -> Unit, onDownloads: () -> Unit, onComics: () -> Unit) {
     val context = LocalContext.current.applicationContext as ElainaApplication
     val cache = remember(context) { AzureAudioCache(context) }
     val scope = rememberCoroutineScope()
@@ -30,12 +30,15 @@ internal fun StoragePage(onVoices: () -> Unit, onDownloads: () -> Unit) {
     var released by remember { mutableStateOf<Long?>(null) }
     var busy by remember { mutableStateOf(false) }
     var limit by remember(cache) { mutableIntStateOf(cache.limitMb) }
+    val comicStorage by androidx.compose.runtime.produceState(0L to 0L, context) {
+        value = context.comicImages.usage()
+    }
     LaunchedEffect(context) { storage = withContext(Dispatchers.IO) { appStorage(context) } }
     val audio = storage?.audio
     val colors = MaterialTheme.colorScheme
     PageColumn {
         StorageGroup(R.string.storage_overview) {
-            Text(storage?.let { stringResource(R.string.storage_total, it.total / 1_000_000.0) } ?: "—",
+            Text(storage?.let { stringResource(R.string.storage_total, (it.total + comicStorage.first + comicStorage.second) / 1_000_000.0) } ?: "—",
                 style = MaterialTheme.typography.headlineMedium)
             val segments = listOf(
                 Triple(R.string.storage_preserved_voice, audio?.voicePackBytes ?: 0, colors.primary),
@@ -45,6 +48,8 @@ internal fun StoragePage(onVoices: () -> Unit, onDownloads: () -> Unit) {
                 Triple(R.string.storage_cover_label, storage?.covers ?: 0, colors.outline),
                 Triple(R.string.storage_session_label,
                     (audio?.currentSessionBytes ?: 0) + (audio?.oldSessionBytes ?: 0), colors.error),
+                Triple(R.string.storage_comic_cache, comicStorage.first, colors.primaryContainer),
+                Triple(R.string.storage_comic_downloads, comicStorage.second, colors.secondaryContainer),
             )
             Row(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(16.dp))
                 .background(colors.surfaceContainerHighest)) {
@@ -99,6 +104,12 @@ internal fun StoragePage(onVoices: () -> Unit, onDownloads: () -> Unit) {
             PreferenceRow(R.drawable.ic_download, R.string.storage_preserved_downloads,
                 value = stringResource(R.string.storage_total, (audio?.offlineDownloadBytes ?: 0) / 1_000_000.0),
                 onClick = onDownloads)
+        }
+        StorageGroup(R.string.comic_management) {
+            PreferenceRow(R.drawable.ic_article, R.string.storage_comic_cache,
+                value = stringResource(R.string.storage_total, comicStorage.first / 1_000_000.0), onClick = onComics)
+            PreferenceRow(R.drawable.ic_download, R.string.storage_comic_downloads,
+                value = stringResource(R.string.storage_total, comicStorage.second / 1_000_000.0), onClick = onComics)
         }
         StorageGroup(R.string.cache_limit) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

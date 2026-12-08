@@ -21,6 +21,7 @@ open class ElainaApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         Thread { ReadingFiles.clearOldSessions(this) }.start()
+        comicDownloads
     }
     internal open val speech: SpeechSynthesizer get() = AppSpeech
     private val models = ViewModelStore()
@@ -33,6 +34,11 @@ open class ElainaApplication : Application() {
     internal val coverImages by lazy { CoverImages(this) }
     internal val comics by lazy {
         com.elainalisten.comic.data.ComicLibraryRepository(com.elainalisten.comic.data.ComicDatabase.open(this).comics())
+    }
+    internal val comicImages by lazy { com.elainalisten.comic.data.ComicImages(this) }
+    internal val comicDownloads by lazy { com.elainalisten.comic.data.ComicDownloads(this, comics.dao, comicImages) }
+    internal val comicSync by lazy {
+        com.elainalisten.comic.source.ComicFavoriteSync(comics, getSharedPreferences("comic-sync", MODE_PRIVATE))
     }
     internal val database by lazy { BookmarkDatabase.open(this) }
     internal val aiSettings by lazy { AiSettings(this) }

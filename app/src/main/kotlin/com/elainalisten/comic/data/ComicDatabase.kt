@@ -122,6 +122,21 @@ internal interface ComicDao {
     @Query("SELECT * FROM comic_downloads ORDER BY queuedAt, id")
     fun downloads(): Flow<List<ComicDownload>>
 
+    @Query("DELETE FROM comic_downloads WHERE id = :id")
+    suspend fun deleteDownload(id: String)
+
+    @Query("UPDATE comic_works SET sourceFavorite = 0 WHERE id IN (:ids)")
+    suspend fun clearSourceFavorites(ids: List<String>)
+
+    @Query("""UPDATE comic_pages SET localPath = :path, complete = :complete
+        WHERE workId = :id AND chapterId = :chapter AND page = :page AND reference = :reference""")
+    suspend fun markPage(id: String, chapter: String, page: Int, reference: String, path: String?, complete: Boolean): Int
+
+    @Transaction
+    suspend fun mergeFavoritePage(works: List<ComicWork>) {
+        works.forEach { merge(it, emptyList(), emptyList()) }
+    }
+
     @Upsert suspend fun putWork(work: ComicWork)
     @Upsert suspend fun putChapters(chapters: List<ComicChapter>)
     @Upsert suspend fun putPages(pages: List<ComicPage>)

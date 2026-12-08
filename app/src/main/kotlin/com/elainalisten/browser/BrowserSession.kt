@@ -253,6 +253,20 @@ internal class BrowserSession(
         return (0 until urls.length()).firstNotNullOfOrNull { urls.optString(it).takeIf(WebAddress::isAllowed) }
     }
 
+    suspend fun pixivComicAccount(): String? {
+        val page = state
+        val current = webView ?: return null
+        if (page.loading || !PixivNovel.isOrigin(page.url)) return null
+        val json = evaluate(current, page, """
+            (() => {
+                const content = document.querySelector('meta[name="global-data"]')?.content;
+                try { return String(JSON.parse(content || '{}').userData?.id || ''); }
+                catch (_) { return ''; }
+            })()
+        """.trimIndent()) ?: return null
+        return (JSONTokener(json).nextValue() as? String)?.let(PixivNovel::validId)
+    }
+
     suspend fun readPixivComic(path: String): JSONObject? = pixivReader(state)?.response(path, reportStatus = true)
 
     private fun pixivReader(page: BrowserState): PixivPageReader? {

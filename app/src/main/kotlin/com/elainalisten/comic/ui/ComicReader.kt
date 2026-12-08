@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.elainalisten.ElainaApplication
 import com.elainalisten.R
@@ -54,6 +55,9 @@ internal fun ComicReader(app: ElainaApplication, id: String, onBack: () -> Unit)
         unavailable = false
         try {
             val work = app.comics.dao.work(id)
+            if (work?.source == "pixiv" && app.comics.dao.chapters(id).isEmpty()) {
+                com.elainalisten.comic.source.PixivComicSource(app.browser).read(work.reference).save(app.comics)
+            }
             val chapters = app.comics.dao.chapters(id)
             value = work?.takeIf { chapters.isNotEmpty() }?.let { ComicReading(it, chapters, app.comics.dao.progress(id)) }
             unavailable = value == null
@@ -86,6 +90,8 @@ private fun ComicReaderContent(app: ElainaApplication, reading: ComicReading, on
     var mode by rememberSaveable { mutableStateOf(work.readingMode ?: app.defaultComicMode()) }
     var liked by remember { mutableStateOf(work.liked) }
     var showCounter by rememberSaveable { mutableStateOf(true) }
+    val downloads by app.comics.downloads.collectAsStateWithLifecycle(emptyList())
+    var downloadRange by remember { mutableStateOf<ComicDownloadRange?>(null) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var leaving by remember { mutableStateOf(false) }
@@ -247,6 +253,19 @@ private fun ComicReaderContent(app: ElainaApplication, reading: ComicReading, on
                         }
                     }) { Text(if (option == mode) "${option.label} ✓" else option.label) }
                 }
+                if (work.source != "local") {
+                    val completed = downloads.filter { it.workId == work.id && it.status == "complete" }
+                    if (completed.any { it.chapterId == null }) Text("整部可离线阅读")
+                    else {
+                        val names = reading.chapters.filter { entry -> completed.any { it.chapterId == entry.chapterId } }
+                            .joinToString("、") { it.title }
+                        if (names.isNotEmpty()) Text("已下载章节 · $names")
+                        TextButton(onClick = { settings = false; downloadRange = ComicDownloadRange(work.id) }) { Text("下载整部") }
+                        TextButton(onClick = { settings = false; downloadRange = ComicDownloadRange(work.id, chapter.chapterId) }) {
+                            Text("下载本章")
+                        }
+                    }
+                }
                 if (reading.chapters.size > 1) {
                     Row {
                         TextButton(enabled = chapterIndex > 0, onClick = { commitThen { chapterIndex--; settings = false } }) {
@@ -270,6 +289,16 @@ private fun ComicReaderContent(app: ElainaApplication, reading: ComicReading, on
             confirmButton = { TextButton(onClick = { settings = false }) { Text("关闭") } },
         )
     }
+    downloadRange?.let { range ->
+        ConfirmComicDownload(app, listOf(range), { downloadRange = null }) {
+            downloadRange = null
+            scope.launch {
+                try { app.comicDownloads.enqueue(listOf(range)) } catch (failure: CancellationException) {
+                    throw failure
+                } catch (_: Exception) { error = "无法加入下载队列，请重试" }
+            }
+        }
+    }
     error?.let { message -> AlertDialog(onDismissRequest = { error = null }, text = { Text(message) },
         confirmButton = { TextButton(onClick = { error = null }) { Text("关闭") } }) }
 }
@@ -281,6 +310,14 @@ private fun ComicImage(page: ComicPage, modifier: Modifier, onTap: (Float) -> Un
     var offset by remember { mutableStateOf(Offset.Zero) }
     var attempt by remember { mutableIntStateOf(0) }
     var failure by remember { mutableStateOf(false) }
+    val image by produceState<Any?>(null, page, attempt) {
+        value = try { app.comicImages.image(page) } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            failure = true
+            null
+        }
+    }
     val tap by rememberUpdatedState(onTap)
     BoxWithConstraints(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
         val maxX = constraints.maxWidth / 2f
@@ -293,7 +330,7 @@ private fun ComicImage(page: ComicPage, modifier: Modifier, onTap: (Float) -> Un
             )
         }
         key(attempt) {
-            AsyncImage(model = page.reference, imageLoader = app.coverImages.loader,
+            AsyncImage(model = image,
                 contentDescription = "第 ${page.page + 1} 页", contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
                     .transformable(transform, canPan = { zoom > 1f })
