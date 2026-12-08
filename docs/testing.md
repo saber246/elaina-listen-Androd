@@ -284,3 +284,8 @@ GT7 真机尚未接入。待使用应用内 Pixiv 登录会话，在相同筛选
 - Room 旧版测试库覆盖迁移至 v17。v14 样本核对了收藏、听单条目、音色和断点。v15、v16 样本核对了已保存草稿、完成章节和前情摘要。逐章测试确认失败章可重试，已完成章不能被覆盖。
 - 在独立模拟器内预置七个与清单 SHA-256 一致的文件，停止应用进程并关闭网络，运行缓存清理和原生 Matcha 测试，验证 PCM 合成、试听和 Media3 听书。下载校验及取消重试用受控文件测试。测试环境连接 Hugging Face 超时，尚未走完真实下载。真实 DeepSeek 和 GT7 覆盖升级也尚未验证。
 - 最终 x86_64 Debug APK 为 30,971,316 字节，比旧同 ABI Debug APK 减少 118,213,596 字节。默认 ARM64 Debug APK 为 28,958,049 字节。两份 APK 保留对应 ABI 的 Sherpa-ONNX 库，模型资源条目为零。Debug Lint 为 0 错误、27 警告、2 提示。
+
+## 漫画阶段 1 · 独立数据层
+
+- Android 17 x86_64 模拟器运行 ComicDatabaseTest、FavoriteKnowledgeMigrationTest 和 RecommendationMigrationTest，共 15 项通过。覆盖五表写入、重开与重导入保留状态、重复主键回滚、取消写入回滚和听书库迁移回归。
+- 本阶段无 UI，未在 realme GT Neo2T 或 realme GT7 安装验证。
