@@ -245,6 +245,56 @@ class OutlineWorkflowTest {
     }
 
     @Test
+    fun tagSelectionFailureFallsBackToUntaggedChapter() = runBlocking {
+        withDatabase { db ->
+            val dao = db.stories()
+            val work = StoryWork(title = "书旅", outline = "总纲")
+            val chapter = StoryChapter(workId = work.id, position = 0, title = "章节", outline = "寻找图书")
+            dao.create(Story(work, emptyList(), emptyList()))
+            dao.saveChapters(listOf(chapter))
+            var writingRequested = false
+            val controller = StoryGenerationController(dao, { true }, { prompt ->
+                if (JSONObject(prompt.input).has("knowledgeTags")) throw AiFailure("选标签失败")
+                writingRequested = true
+                response
+            }, this)
+            controller.start(work.id)
+            // Collect after starting so the terminal state cannot be missed.
+            val completed = withTimeout(5000) {
+                dao.stories().first { it.single().work.stage == StoryStage.Done.name }
+            }.single()
+            assertTrue(writingRequested)
+            assertEquals("[]", completed.chapters.single().tags)
+            assertEquals("正文", completed.chapters.single().body)
+        }
+        Unit
+    }
+
+    @Test
+    fun tagSelectionCancellationDoesNotWriteChapter() = runBlocking {
+        withDatabase { db ->
+            val dao = db.stories()
+            val work = StoryWork(title = "书旅", outline = "总纲")
+            val chapter = StoryChapter(workId = work.id, position = 0, title = "章节", outline = "寻找图书")
+            dao.create(Story(work, emptyList(), emptyList()))
+            dao.saveChapters(listOf(chapter))
+            var writingRequested = false
+            val controller = StoryGenerationController(dao, { true }, { prompt ->
+                if (JSONObject(prompt.input).has("knowledgeTags")) throw CancellationException("stop")
+                writingRequested = true
+                response
+            }, this)
+            controller.start(work.id)
+            withTimeout(5000) { controller.activeChapters.first { it.isEmpty() } }
+            assertFalse(writingRequested)
+            val saved = checkNotNull(dao.find(work.id))
+            assertEquals("", saved.chapters.single().body)
+            assertEquals("", saved.chapters.single().error)
+        }
+        Unit
+    }
+
+    @Test
     fun batchContinuesPastFailureAndCleansReturnedTags() = runBlocking {
         withDatabase { db ->
             val dao = db.stories()

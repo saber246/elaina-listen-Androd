@@ -147,7 +147,15 @@ internal class StoryGenerationController(
                         throw AiFailure("请先补全总大纲、章节标题和章节大纲。")
                     }
                     val limit = storyLimit(chapter.target)
-                    val tagged = chapter.copy(tags = selectChapterTags(story, chapter))
+                    val chapterTags = try {
+                        selectChapterTags(story, chapter)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        storyError(failure)
+                        "[]"
+                    }
+                    val tagged = chapter.copy(tags = chapterTags)
                     dao.edit(id) { latest ->
                         latest.copy(chapters = latest.chapters.map {
                             if (it.id == chapter.id && it.body.isBlank() && !it.manual) it.copy(tags = tagged.tags) else it
