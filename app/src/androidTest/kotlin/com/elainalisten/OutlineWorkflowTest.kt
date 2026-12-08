@@ -248,6 +248,26 @@ class OutlineWorkflowTest {
     }
 
     @Test
+    fun outlineKeepsReferenceDetailsButChapterKeepsOnlyStyleAndPacing() {
+        val basis = """{"tags":["幻想"],"requirements":"第一人称","references":[{"name":"参考作品","summary":"参考摘要","tags":["悬疑"],"style":"冷峻","pacing":"舒缓"}]}"""
+        val work = StoryWork(title = "书旅", basis = basis, chapterCount = 1, target = 20)
+        val chapter = StoryChapter(workId = work.id, position = 0, title = "第一章", outline = "寻找旧书", target = 20)
+        val story = Story(work, emptyList(), listOf(chapter))
+
+        val outlineReference = JSONObject(outlinePrompt(story).input)
+            .getJSONObject("basis").getJSONArray("references").getJSONObject(0)
+        assertEquals("参考摘要", outlineReference.getString("summary"))
+        assertEquals(listOf("悬疑"), outlineReference.getJSONArray("tags").let { JSONArray(it.toString()).tagStrings() })
+
+        val chapterReference = JSONObject(chapterPrompt(story, chapter, "写作").input)
+            .getJSONObject("basis").getJSONArray("references").getJSONObject(0)
+        assertEquals(setOf("name", "style", "pacing"), chapterReference.keys().asSequence().toSet())
+        assertEquals("冷峻", chapterReference.getString("style"))
+        assertEquals("舒缓", chapterReference.getString("pacing"))
+        assertEquals(basis, story.work.basis)
+    }
+
+    @Test
     fun tagSelectionFailureFallsBackToUntaggedChapter() = runBlocking {
         withDatabase { db ->
             val dao = db.stories()

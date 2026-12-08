@@ -103,8 +103,21 @@ internal fun draftPrompt(basis: String, existing: JSONObject? = null, field: Str
     )
 }
 
-internal fun Story.context(includeOutline: Boolean = true): JSONObject = JSONObject()
-    .put("basis", JSONObject(work.basis))
+internal fun Story.context(includeOutline: Boolean = true, includeReferenceDetails: Boolean = true): JSONObject = JSONObject()
+    .put("basis", JSONObject(work.basis).apply {
+        if (!includeReferenceDetails) {
+            val references = optJSONArray("references") ?: return@apply
+            put("references", JSONArray().also { filtered ->
+                for (reference in references.objects()) {
+                    filtered.put(JSONObject().apply {
+                        listOf("name", "style", "pacing").forEach { key ->
+                            if (reference.has(key)) put(key, reference.opt(key))
+                        }
+                    })
+                }
+            })
+        }
+    })
     .put("title", work.title).put("introduction", work.introduction).put("direction", work.direction)
     .put("people", JSONArray(orderedPeople.map(::personJson)))
     .apply { if (includeOutline) put("outline", work.outline) }
@@ -147,7 +160,7 @@ internal fun chapterPrompt(story: Story, chapter: StoryChapter, mode: String, cu
         "$mode。章节总目标 ${chapter.target} 字，最大允许 ${storyLimit(chapter.target)} 字（非空白 Unicode 字符数）。" +
             "若为续写，body 只返回追加正文，追加后的全文须遵守上限。" +
             "返回 body 正文和 summary 截至本章结尾的累计前情摘要。",
-        story.context().put("chapter", planJson(chapter)).put("chapterTags", JSONArray(chapter.tags))
+        story.context(includeReferenceDetails = false).put("chapter", planJson(chapter)).put("chapterTags", JSONArray(chapter.tags))
             .put("previousSummary", summary)
             .put("previousEnd", prior?.body?.takeLast(800).orEmpty()).put("currentBody", current).toString(),
         (chapter.target.toLong() * 2 + 512).coerceAtMost(4096).toInt(),
